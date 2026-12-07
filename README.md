@@ -69,6 +69,10 @@ Awful.app (unlicensed upstream: used as a reference for facts about the
 site's HTML, not code). The visual design follows that app's posts-view
 theme, translated for grayscale screens.
 
+## Reporting issues
+
+Use the [issue tracker](https://github.com/VirInvictus/saforums.koplugin/issues) for reproducible defects. Include the version, environment and reproduction steps. Remove credentials and private data from logs and examples.
+
 ## License
 
 AGPL-3.0. See `LICENSE`.
