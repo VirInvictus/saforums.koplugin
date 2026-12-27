@@ -73,6 +73,10 @@ theme, translated for grayscale screens.
 
 Use the [issue tracker](https://github.com/VirInvictus/saforums.koplugin/issues) for reproducible defects. Include the version, environment and reproduction steps. Remove credentials and private data from logs and examples.
 
+## On the site
+
+The [saforums.koplugin entry](https://virinvictus.github.io/codex/saforums/) in the Vir Invictus software catalogue.
+
 ## License
 
 AGPL-3.0. See `LICENSE`.
