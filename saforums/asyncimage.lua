@@ -33,6 +33,11 @@ local MAX_REDIRECTS = 3
 local DEFAULT_CONCURRENCY = 2
 local DEFAULT_DEADLINE_S = 15
 local DEFAULT_TICK_S = 0.1
+-- Far above any real avatar; bounds what a hostile or broken host can make
+-- a 512 MB e-reader hold in memory.
+local MAX_BODY_BYTES = 4 * 1024 * 1024
+
+asyncimage.MAX_BODY_BYTES = MAX_BODY_BYTES
 
 --- Build an instance around an injectable environment.
 function asyncimage.new(env)
@@ -148,14 +153,23 @@ function asyncimage:fetch(url, redirect_count)
     if not parsed or not parsed.host then
         return false, "invalid url"
     end
+    -- Anything but these two would fall through to port 80 in the clear.
+    if parsed.scheme ~= "http" and parsed.scheme ~= "https" then
+        return false, "unsupported scheme"
+    end
     local host = parsed.host
-    local port = parsed.port or (parsed.scheme == "https" and 443 or 80)
+    local default_port = parsed.scheme == "https" and 443 or 80
+    local port = tonumber(parsed.port) or default_port
+    local host_header = port == default_port and host or (host .. ":" .. port)
     local path = parsed.path or "/"
     if parsed.query then
         path = path .. "?" .. parsed.query
     end
 
-    local sock = self.socket.tcp()
+    local sock, sock_err = self.socket.tcp()
+    if not sock then
+        return false, "socket error: " .. tostring(sock_err)
+    end
     local ok, err = async_connect(sock, host, port)
     if not ok then
         sock:close()
@@ -187,7 +201,7 @@ function asyncimage:fetch(url, redirect_count)
 
     local req = table.concat({
         "GET " .. path .. " HTTP/1.1",
-        "Host: " .. host,
+        "Host: " .. host_header,
         "User-Agent: " .. config.user_agent(),
         "Accept: image/*",
         "Connection: close",
@@ -224,15 +238,24 @@ function asyncimage:fetch(url, redirect_count)
 
     if code and code >= 300 and code < 400 and resp_headers["location"] then
         sock:close()
-        local new_url = self.url.absolute(url, resp_headers["location"]:gsub("\r$", ""))
+        local location = resp_headers["location"]:gsub("\r$", "")
+        local new_url = self.url.absolute(url, location)
         return self:fetch(new_url, redirect_count + 1)
     end
-    if code and code >= 400 then
+    if code ~= 200 then
         sock:close()
-        return false, "HTTP error " .. tostring(code)
+        return false, "HTTP error " .. tostring(code or status_line)
+    end
+    -- A 200 that serves an error page would otherwise be cached as a face.
+    local content_type = (resp_headers["content-type"] or ""):lower()
+    if content_type:find("^text/") or content_type:find("html", 1, true) then
+        sock:close()
+        return false, "not an image: " .. content_type
     end
 
     local body = {}
+    local received = 0
+    local too_large = false
     -- A short body must fail, never cache: avatar files live forever, so
     -- half an image stored as a success would corrupt that poster's face
     -- on every future render.
@@ -247,16 +270,21 @@ function asyncimage:fetch(url, redirect_count)
                 if chunk_size == 0 then body_complete = true end
                 break
             end
-            local chunk_data = async_receive(sock, chunk_size)
-            if chunk_data and #chunk_data > 0 then
-                body[#body + 1] = chunk_data
+            if received + chunk_size > MAX_BODY_BYTES then
+                too_large = true
+                break
             end
+            local chunk_data = async_receive(sock, chunk_size)
+            if not chunk_data then break end
+            body[#body + 1] = chunk_data
+            received = received + #chunk_data
             async_receive(sock, 2) -- trailing CRLF
         end
     else
         local content_length = tonumber(resp_headers["content-length"])
-        if content_length then
-            local received = 0
+        if content_length and content_length > MAX_BODY_BYTES then
+            too_large = true
+        elseif content_length then
             while received < content_length do
                 local chunk = async_receive(sock, content_length - received)
                 if not chunk then break end
@@ -265,24 +293,29 @@ function asyncimage:fetch(url, redirect_count)
             end
             body_complete = received >= content_length
         else
-            -- No length promised: EOF is the body's natural end.
+            -- No length promised: a clean close is the body's natural end,
+            -- and any other error (a reset, a TLS failure) is a cut.
             while true do
                 local chunk, cerr, partial = async_receive(sock, 8192)
-                if chunk then
-                    body[#body + 1] = chunk
-                else
-                    if partial and #partial > 0 then
-                        body[#body + 1] = partial
-                    end
-                    if cerr == "closed" then break end
-                    if cerr ~= "timeout" and cerr ~= "wantread" then break end
+                local piece = chunk or partial or ""
+                received = received + #piece
+                if received > MAX_BODY_BYTES then
+                    too_large = true
+                    break
+                end
+                if #piece > 0 then body[#body + 1] = piece end
+                if not chunk then
+                    body_complete = cerr == "closed"
+                    break
                 end
             end
-            body_complete = true
         end
     end
 
     sock:close()
+    if too_large then
+        return false, "body over the size cap"
+    end
     if not body_complete then
         return false, "truncated body"
     end

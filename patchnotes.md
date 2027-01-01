@@ -1,5 +1,31 @@
 # patchnotes
 
+## v0.5.5 (2027-01-01): Keep session cookies and cached avatars safe
+
+Hardening for the login session and the avatar cache, and a smaller
+download. Nothing looks different on screen.
+
+- Other sites can no longer touch your login. Opening an image from a
+  third-party host could store that host's cookies in your Forums session,
+  or log you out. Only the Forums' own hosts can set or clear cookies now.
+- Your session cookies are only ever sent over https, and never to an
+  address that merely looks like the Forums.
+- When the Forums log you out, the plugin notices. The site marks a removed
+  cookie with the word "deleted", which used to count as still logged in.
+- A login or other form post is never replayed to a different site when the
+  server redirects it.
+- Avatars are written to disk in one step, so a crash or a full disk cannot
+  leave a poster with a blank face forever. Blank files left by older
+  versions are fetched again.
+- Posters whose sidebar starts with a custom title image now get their real
+  avatar.
+- Background avatar downloads reject error pages, cut-off transfers and
+  anything over 4 MB instead of saving them as a face.
+- The release zip contains only the plugin. Earlier zips also installed the
+  test suite, a second copy of the HTML parser and the development notes.
+- Development: the tests now also run on LuaJIT, the runtime KOReader uses
+  on a device.
+
 ## v0.5.4
 
 One fix from the first v0.5.3 device pass.

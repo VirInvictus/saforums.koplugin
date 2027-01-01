@@ -13,15 +13,19 @@ local asyncimage = require("saforums.asyncimage")
 
 --- Minimal URL helpers shaped like socket.url's parse/absolute for the
 --- URLs the tests use.
+local unpack = unpack or table.unpack -- luacheck: ignore
+
 local fake_url = {}
 function fake_url.parse(url)
-    local scheme, rest = url:match("^(https?)://([^/]*)([^#]*)")
-    if not scheme then return nil end
+    -- Like socket.url, schemeless and unknown-scheme URLs still parse.
+    local scheme, rest = url:match("^(%a+)://([^#]*)")
+    rest = rest or url:match("^//([^#]*)")
+    if not rest then return nil end
     local authority, path = rest:match("^([^/]*)(.*)")
     if authority == "" then return nil end
     local host, port = authority:match("^([^:]+):?(%d*)$")
     local parsed = { scheme = scheme, host = host, path = path ~= "" and path or "/" }
-    if port and port ~= "" then parsed.port = tonumber(port) end
+    if port and port ~= "" then parsed.port = port end -- a string, as in socket.url
     local query
     if parsed.path and parsed.path:find("?", 1, true) then
         parsed.path, query = parsed.path:match("^([^?]*)%?(.*)$")
@@ -60,7 +64,8 @@ end
 
 function ScriptedSocket:settimeout() end
 
-function ScriptedSocket:connect()
+function ScriptedSocket:connect(host, port)
+    self.host, self.port = host, port
     self.connects = self.connects + 1
     if self.connects == 1 then
         return nil, "Operation already in progress"
@@ -81,6 +86,7 @@ function ScriptedSocket:send(data, i)
         self.script.send_would_block = nil
         return nil, "wantwrite", 0
     end
+    self.sent = (self.sent or "") .. data:sub(i)
     return #data
 end
 
@@ -91,6 +97,9 @@ local function deliver(sock, prefix)
     end
     if item.eof then
         return nil, "closed", prefix
+    end
+    if item.err then
+        return nil, item.err, (prefix or "") .. (item.before or "")
     end
     if item.partial then
         return nil, "timeout", (prefix or "") .. item.partial
@@ -158,7 +167,7 @@ end
 local function response_script(headers, body)
     local deliveries = {}
     local first = true
-    for _, line in ipairs({ "HTTP/1.1 200 OK", table.unpack(headers), "" }) do
+    for _, line in ipairs({ "HTTP/1.1 200 OK", unpack(headers), "" }) do
         if first then
             deliveries[#deliveries + 1] = { partial = line:sub(1, 5) }
             deliveries[#deliveries + 1] = { line = line:sub(6) }
@@ -318,6 +327,115 @@ describe("asyncimage fetch core", function()
         pump(scheduled)
         assert.is_not_nil(completed)
         assert.is_nil(completed[12])
+    end)
+end)
+
+describe("asyncimage response validation", function()
+    --- Run one fetch of url against scripted deliveries; returns the body
+    --- (nil when the fetch failed) and the sockets it opened.
+    local function fetch(url, deliveries)
+        local sockets = {}
+        local env, scheduled = make_env(sockets, { script = { deliveries = deliveries or {} } })
+        local completed
+        asyncimage.new(env):start{
+            tasks = { { uid = 1, src = url } },
+            on_complete = function(results) completed = results end,
+        }
+        pump(scheduled)
+        assert.is_not_nil(completed, "the batch did not complete")
+        for _, sock in ipairs(sockets) do
+            assert.is_true(sock.closed, "a socket leaked")
+        end
+        return completed[1], sockets
+    end
+
+    local URL = "https://fi.fixture.invalid/a.png"
+
+    it("only a 200 is an image", function()
+        for _, status in ipairs({ "HTTP/1.1 302 Found", "HTTP/1.1 204 No Content",
+            "HTTP/1.1 500 Oops", "NOT_HTTP_GARBAGE" }) do
+            assert.is_nil(fetch(URL, {
+                { line = status }, { line = "" }, { data = "junk" }, { eof = true },
+            }), status)
+        end
+    end)
+
+    it("a body with no promised length ends at a clean close", function()
+        assert.equals("whole", fetch(URL, {
+            { line = "HTTP/1.1 200 OK" }, { line = "" }, { err = "closed", before = "whole" },
+        }))
+    end)
+
+    it("a reset mid-body is a cut, not an end", function()
+        assert.is_nil(fetch(URL, {
+            { line = "HTTP/1.1 200 OK" }, { line = "" },
+            { err = "connection reset by peer", before = "partial" },
+        }))
+    end)
+
+    it("refuses URLs that are not http or https without opening a socket", function()
+        for _, url in ipairs({ "//fi.fixture.invalid/a.png", "ftp://fi.fixture.invalid/a.png" }) do
+            local body, sockets = fetch(url)
+            assert.is_nil(body, url)
+            assert.equals(0, #sockets, url)
+        end
+    end)
+
+    it("names a non-default port in the Host header, and only then", function()
+        local function host_header(url)
+            local _, sockets = fetch(url, { { line = "HTTP/1.1 404 No" }, { line = "" } })
+            return sockets[1].sent:match("Host: ([^\r]*)"), sockets[1].port
+        end
+        local header, port = host_header("http://x.invalid:8080/a.png")
+        assert.equals("x.invalid:8080", header)
+        assert.equals(8080, port)
+        assert.equals("x.invalid", (host_header("https://x.invalid:443/a.png")))
+        assert.equals("x.invalid", (host_header("http://x.invalid/a.png")))
+    end)
+
+    it("refuses an HTML page served as a 200", function()
+        assert.is_nil(fetch(URL, {
+            { line = "HTTP/1.1 200 OK" }, { line = "Content-Type: text/html; charset=utf-8" },
+            { line = "content-length: 4" }, { line = "" }, { data = "oops" },
+        }))
+        assert.equals("yeah", fetch(URL, {
+            { line = "HTTP/1.1 200 OK" }, { line = "Content-Type: image/png" },
+            { line = "content-length: 4" }, { line = "" }, { data = "yeah" },
+        }))
+    end)
+
+    it("caps the body however the length is declared", function()
+        local cap = asyncimage.MAX_BODY_BYTES
+        local big = ("x"):rep(cap)
+        assert.is_nil(fetch(URL, {
+            { line = "HTTP/1.1 200 OK" }, { line = "content-length: " .. (cap + 1) },
+            { line = "" }, { data = big .. "x" },
+        }))
+        assert.is_nil(fetch(URL, {
+            { line = "HTTP/1.1 200 OK" }, { line = "transfer-encoding: chunked" }, { line = "" },
+            { line = ("%x"):format(cap) }, { data = big }, { line = "" },
+            { line = "1" }, { data = "x" }, { line = "" }, { line = "0" },
+        }))
+        assert.is_nil(fetch(URL, {
+            { line = "HTTP/1.1 200 OK" }, { line = "" }, { data = big }, { data = "x" }, { eof = true },
+        }))
+        assert.equals(cap, #fetch(URL, {
+            { line = "HTTP/1.1 200 OK" }, { line = "content-length: " .. cap },
+            { line = "" }, { data = big },
+        }))
+    end)
+
+    it("survives the system refusing a socket", function()
+        local env, scheduled = make_env({}, {})
+        env.socket.tcp = function() return nil, "too many open files" end
+        local completed
+        asyncimage.new(env):start{
+            tasks = { { uid = 1, src = URL } },
+            on_complete = function(results) completed = results end,
+        }
+        pump(scheduled)
+        assert.is_not_nil(completed)
+        assert.is_nil(completed[1])
     end)
 end)
 

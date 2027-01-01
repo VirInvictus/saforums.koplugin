@@ -91,4 +91,11 @@ function htmltext.query_param(url, name)
     return url:match("[?&]" .. name .. "=([^&]*)")
 end
 
+--- A query parameter that must be a site id: digits or nothing. Ids end up
+--- in cache file names and request URLs, so junk stops here.
+function htmltext.id_param(url, name)
+    local value = htmltext.query_param(url, name)
+    return value and value:match("^%d+$") or nil
+end
+
 return htmltext

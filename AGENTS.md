@@ -19,7 +19,10 @@ Repo root is the plugin root: `main.lua` and `_meta.lua` install as
   to touch, tests, done-when). Start there for any Wave C/D or loose-end
   item; re-verify cited line numbers only if the clone moved.
 
-## Current state (updated 2026-10-24, late night)
+## Current state (updated 2027-01-01)
+
+An issue sweep is clearing the tracker in batches, v0.5.5 to v0.7.0;
+`patchnotes.md` is the record of what each one shipped. Before it:
 
 v0.5.4 released: the one finding from Brandon's v0.5.3 device pass
 (App Store update, three on-device screenshots, background avatar
@@ -171,10 +174,15 @@ view on synthetic fixture content without a session (delete whenever).
 ## Build, test, run
 
 - No build step. Keep every file loadable by LuaJIT; tests run under Lua 5.4.
-- Tests: `eval "$(luarocks path --local)"; ~/.luarocks/bin/busted spec/unit`
-  from the repo root. Fixtures under `spec/fixtures/` (synthetic only);
-  stubs in `spec/stubs.lua`; the pinned htmlparser is under
-  `spec/vendor/htmlparser/`.
+- Tests: `busted spec/unit` from the repo root, under both Lua 5.4 and LuaJIT
+  (CI runs the two as a matrix; LuaJIT is the device runtime). Busted's rocks
+  are per Lua version, so a distro upgrade that moves the system Lua breaks a
+  local install: put one in a throwaway tree with
+  `luarocks --lua-version 5.1 --tree <dir> install busted` and run it with
+  `luajit`. Fixtures under `spec/fixtures/` (synthetic only); stubs in
+  `spec/stubs.lua`; the pinned htmlparser is under `spec/vendor/htmlparser/`.
+- `ui_smoke_spec` snapshots the shared stub tables around every test, so a test
+  may override `show`, `close` or a widget's `new` without restoring it.
 - **Emulator iteration (primary dev loop, and per Brandon's directive the
   only test surface):**
   ```
@@ -194,7 +202,9 @@ view on synthetic fixture content without a session (delete whenever).
   read `koreader/crash.log` first. The mount only exists while KOReader is
   running.
 - CI: GitHub Actions runs busted on every push to main and builds the zip
-  release on every `v*` tag (see `.github/workflows/ci.yml`).
+  release on every `v*` tag (see `.github/workflows/ci.yml`). The zip is
+  `git archive`, so a new development-only file needs an `export-ignore` line
+  in `.gitattributes`; `.github/scripts/check-archive.sh` fails CI otherwise.
 
 ## Architecture
 
@@ -218,7 +228,9 @@ view on synthetic fixture content without a session (delete whenever).
   image) with PTF bold markers
 - `saforums/threadview.lua` — the native full-screen post view (FrameContainer
   cards, ScrollableContainer, ImageWidget avatars, TextWidget header stack)
-- `saforums/avatars.lua` — avatar cache (one fetch per poster, raw bytes)
+- `saforums/avatars.lua`: avatar cache (one fetch per poster, raw bytes)
+- `saforums/diskcache.lua`: atomic writes and the non-empty check behind the
+  binary caches
 - `saforums/retention.lua` — LRU shelf cap (default 100, enforced at start)
 - `saforums/epubbuilder.lua` — DORMANT (EPUB rendering path, kept tested)
 - `saforums/threadhtml.lua` — DORMANT (HTML renderer for the EPUB path)
@@ -240,8 +252,10 @@ Commit and push verified work (the standing push grant in the global
 file; force-pushes still need approval), wait for CI to go green, then
 tag: annotated `vX.Y.Z` at the release commit, message = the
 `patchnotes.md` entry verbatim (`--cleanup=verbatim`; the full tag
-procedure lives in `~/.zcode/AGENTS.md`). The tag triggers the zip build;
-verify the zip asset landed on the Release. Version carriers: `VERSION`,
+procedure lives in `~/.zcode/AGENTS.md`). Entries are headed
+`## vX.Y.Z (YYYY-MM-DD): Title`; `.github/scripts/release-notes.sh vX.Y.Z`
+prints one. The tag triggers the zip build, which titles the Release with that
+heading and uses the entry as its notes; verify the zip asset landed. Version carriers: `VERSION`,
 `_meta.lua`, and `saforums/config.lua`, test-pinned per above.
 
 ## References

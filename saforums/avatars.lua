@@ -11,10 +11,11 @@ text decoder.
 A failed or missing avatar is cosmetic: the post renders without one.
 --]]
 
-local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 
 local config = require("saforums.config")
+local diskcache = require("saforums.diskcache")
+local posthtml = require("saforums.posthtml")
 
 local avatars = {}
 
@@ -33,27 +34,15 @@ function avatars.mime_for(src)
     return MIME_BY_EXT[ext] or "image/png", ext
 end
 
---- Custom-title art and post icons live in the same userinfo sidebar as
---- avatars but are decoration, not faces: fetching them as 40px avatars
---- wastes the fetch budget of the pass on every title-heavy page.
-function avatars.is_avatar_candidate(src)
-    if not src then return false end
-    if src:find("/customtitles/", 1, true) then return false end
-    if src:find("/posticons/", 1, true) then return false end
-    return true
-end
+avatars.is_avatar_candidate = posthtml.is_avatar_candidate
 
---- The cache dir, created on demand; nil when it cannot exist.
-local function ensure_dir(cache_dir)
-    if not cache_dir then return nil end
-    if not lfs.attributes(cache_dir, "mode") then
-        local created = lfs.mkdir(cache_dir)
-        if not created then
-            logger.warn("saforums: avatar cache dir unusable:", cache_dir)
-            return nil
-        end
-    end
-    return cache_dir
+--- Cache path for a poster, nil unless the id is a real one: it names a
+--- file, so anything but digits ("../x") must never reach the disk.
+local function path_for(cache_dir, userid, src)
+    local id = userid and tostring(userid):match("^%d+$")
+    if not id or not src then return nil end
+    local _, ext = avatars.mime_for(src)
+    return cache_dir .. "/" .. id .. "." .. ext
 end
 
 --- Returns the local cache path for a user id, fetching and storing on a
@@ -62,12 +51,9 @@ end
 --- v0.5.2 default: each fetch is a blocking TLS connection on the UI
 --- thread, which froze e-ink devices for as long as the pass took.
 function avatars.ensure(cache_dir, session, userid, src, opts)
-    if not userid or not src then return nil end
-    if not ensure_dir(cache_dir) then return nil end
-
-    local _, ext = avatars.mime_for(src)
-    local cached_path = cache_dir .. "/" .. userid .. "." .. ext
-    if lfs.attributes(cached_path, "mode") then
+    local cached_path = cache_dir and path_for(cache_dir, userid, src)
+    if not cached_path then return nil end
+    if diskcache.has(cached_path) then
         return cached_path
     end
     if opts and opts.fetch == false then
@@ -85,33 +71,16 @@ function avatars.ensure(cache_dir, session, userid, src, opts)
         return nil
     end
 
-    local file = io.open(cached_path, "wb")
-    if not file then
-        logger.warn("saforums: cannot write avatar cache:", cached_path)
-        return nil
-    end
-    file:write(result.body)
-    file:close()
-    return cached_path
+    return avatars.store(cache_dir, userid, src, result.body)
 end
 
 --- Write already-fetched bytes under the user id (the background fetcher's
 --- store-through); returns the cache path or nil. Never touches a session.
 function avatars.store(cache_dir, userid, src, body)
-    if not userid or not src then return nil end
-    if not body or #body == 0 then return nil end
-    if not ensure_dir(cache_dir) then return nil end
-
-    local _, ext = avatars.mime_for(src)
-    local cached_path = cache_dir .. "/" .. userid .. "." .. ext
-    local file = io.open(cached_path, "wb")
-    if not file then
-        logger.warn("saforums: cannot write avatar cache:", cached_path)
-        return nil
-    end
-    file:write(body)
-    file:close()
-    return cached_path
+    local cached_path = cache_dir and path_for(cache_dir, userid, src)
+    if not cached_path or not body or #body == 0 then return nil end
+    if not diskcache.ensure_dir(cache_dir) then return nil end
+    return diskcache.write(cached_path, body) and cached_path or nil
 end
 
 return avatars

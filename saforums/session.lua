@@ -61,17 +61,32 @@ local function default_transport(request)
     return code_or_err, headers, table.concat(sink)
 end
 
---- Host of a URL, nil when it has none.
-local function host_of(url)
-    return url:match("^https?://([^/:]+)")
+--- Lowercased scheme and host of a URL, nil when it has none. Only a plain
+--- host[:port] authority counts: userinfo ("host:x@elsewhere") and stray
+--- delimiters are refused rather than parsed, because this answer decides
+--- where credentials go and URL parsers disagree about those forms.
+local function origin_of(url)
+    local scheme, authority = url:match("^(%a+)://([^/]*)")
+    if not scheme then return nil end
+    scheme = scheme:lower()
+    if scheme ~= "http" and scheme ~= "https" then return nil end
+    local host = authority:match("^([%w%.%-]+)$") or authority:match("^([%w%.%-]+):%d+$")
+    if not host then return nil end
+    return scheme, host:lower()
 end
 
---- Session cookies ride only on the site's own hosts (config's suffix):
---- the view fetches images from third-party CDNs, and those requests must
---- never carry credentials.
+local function host_of(url)
+    local _, host = origin_of(url)
+    return host
+end
+
+--- The session's trust boundary: the site's own hosts (config's suffix)
+--- over https. Cookies go out to, and are accepted from, nowhere else. The
+--- view fetches images from third-party CDNs, and those requests must
+--- neither carry credentials nor touch the jar.
 local function carries_cookies(url)
-    local host = host_of(url)
-    if not host then return false end
+    local scheme, host = origin_of(url)
+    if scheme ~= "https" then return false end
     local suffix = config.cookie_host_suffix:gsub("%.", "%%.")
     return host == config.cookie_host_suffix or host:match("%." .. suffix .. "$") ~= nil
 end
@@ -94,16 +109,25 @@ end
 --- Join a Location header onto the URL that produced it.
 local function resolve_url(base, location)
     if not location or location == "" then return base end
-    if location:find("^https?://") then return location end
-    local origin = base:match("^(https?://[^/]+)")
-    if location:sub(1, 1) == "/" then
-        return origin .. location
+    if location:lower():find("^https?://") then return location end
+    if location:sub(1, 2) == "//" then
+        return base:match("^(%a+:)") .. location
     end
-    local dir = base:match("^(.*/)[^/]*$")
-    return (dir or origin .. "/") .. location
+    -- The query can hold slashes of its own (next=/index.php), so it has to
+    -- go before the last slash can mean "directory".
+    local path = base:gsub("[?#].*$", "")
+    local origin = path:match("^(%a+://[^/]+)")
+    local first = location:sub(1, 1)
+    if first == "/" then
+        return origin .. location
+    elseif first == "?" or first == "#" then
+        return path .. location
+    end
+    local dir = path:match("^(%a+://[^/]+/.*/)[^/]*$") or (origin .. "/")
+    return dir .. location
 end
 
-function html_query(url, name) -- luacheck: ignore (module-local helper)
+local function html_query(url, name)
     return url:match("[?&]" .. name .. "=([^&]*)")
 end
 
@@ -182,21 +206,25 @@ function Session:request(method, url, fields, opts)
             return { kind = "transport_error", error = tostring(headers) }
         end
 
-        self.jar:store(headers)
+        -- Only the site itself may write the jar: an image host's
+        -- Set-Cookie must not plant a cookie or log the reader out.
+        if carries_cookies(url) then
+            self.jar:store(headers)
+        end
 
-        if code == 301 or code == 302 or code == 303 or code == 307 then
+        if code == 301 or code == 302 or code == 303 or code == 307 or code == 308 then
             local location = headers and (headers["location"] or (type(headers.location) == "table" and headers.location[1]))
             logger.info("saforums: HTTP", code, "redirect to", location)
             url = resolve_url(url, location)
-            local fragment = url:match("(#pti%d+)$")
-            if fragment then
-                jump_index = tonumber(fragment:match("%d+"))
-                url = url:sub(1, #url - #fragment)
-            end
-            url = restore_perpage(url)
-            if code == 303 or code == 302 then
+            jump_index = tonumber(url:match("#pti(%d+)$")) or jump_index
+            url = restore_perpage((url:gsub("#.*$", "")))
+            if code ~= 307 and code ~= 308 then
                 method = "GET"
                 body = nil
+            elseif body and not carries_cookies(url) then
+                -- 307/308 replay the body, and ours can hold a password.
+                logger.warn("saforums: refused to replay a POST to", url)
+                return { kind = "http_error", code = code, url = url, error = "cross-host redirect" }
             end
         else
             local result = {

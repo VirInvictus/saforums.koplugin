@@ -68,7 +68,8 @@ local function split_set_cookie(s)
     return values
 end
 
--- Parses one Set-Cookie value into {name, value, path, domain, expires}.
+-- Parses one Set-Cookie value into {name, value, path, domain, expires,
+-- max-age}.
 local function parse_set_cookie(value)
     local name, rest = value:match("^%s*([^=;]+)%s*=%s*(.-)%s*$")
     if not name then return nil end
@@ -80,7 +81,7 @@ local function parse_set_cookie(value)
             local k, v = attribute:match("^%s*([^=]+)%s*=?%s*(.-)%s*$")
             if k then
                 k = k:lower()
-                if k == "path" or k == "domain" or k == "expires" then
+                if k == "path" or k == "domain" or k == "expires" or k == "max-age" then
                     cookie[k] = v
                 end
             end
@@ -88,6 +89,23 @@ local function parse_set_cookie(value)
     end
     cookie.value = cookie.value:gsub('^"(.*)"$', "%1")
     return cookie
+end
+
+-- Values that mean "no cookie": PHP deletes by sending the word itself.
+local function is_dead_value(value)
+    return value == nil or value == "" or value == "deleted"
+end
+
+-- True when a Set-Cookie is a deletion. Max-Age outranks Expires. Expires
+-- counts only at the epoch, the form deletions use: comparing it with the
+-- clock would drop a good login on an e-reader whose date is wrong.
+local function is_deletion(cookie)
+    if is_dead_value(cookie.value) then return true end
+    local max_age = tonumber(cookie["max-age"])
+    if max_age then return max_age <= 0 end
+    local expires = cookie.expires or ""
+    local year = tonumber(expires:match("%a+[ %-](%d%d%d%d)"))
+    return year ~= nil and year <= 1970
 end
 
 --- Feed a response headers table (lowercased keys, as LuaSocket/LuaSec return
@@ -99,7 +117,7 @@ function CookieJar:store(headers)
     for _, value in ipairs(type(raw) == "table" and raw or split_set_cookie(raw)) do
         local cookie = parse_set_cookie(value)
         if cookie then
-            self.cookies[cookie.name] = cookie
+            self.cookies[cookie.name] = not is_deletion(cookie) and cookie or nil
         end
     end
 end
@@ -110,10 +128,8 @@ function CookieJar:get(name)
 end
 
 --- The session is whatever the site says it is: a bbuserid cookie (spec).
---- A deleted cookie arrives as an empty value, which is no session.
 function CookieJar:has_session()
-    local value = self:get(config.session_user_cookie)
-    return value ~= nil and value ~= ""
+    return not is_dead_value(self:get(config.session_user_cookie))
 end
 
 --- Cookie header value for requests to the forums host.
@@ -148,7 +164,9 @@ end
 function CookieJar:load(t)
     if not t then return end
     for name, cookie in pairs(t) do
-        self.cookies[name] = { name = name, value = cookie.value, path = cookie.path, domain = cookie.domain }
+        if not is_dead_value(cookie.value) then
+            self.cookies[name] = { name = name, value = cookie.value, path = cookie.path, domain = cookie.domain }
+        end
     end
 end
 

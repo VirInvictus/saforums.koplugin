@@ -128,6 +128,16 @@ local function is_smilie_src(src)
     return false
 end
 
+--- Custom-title art and post icons live in the same userinfo sidebar as
+--- avatars but are decoration, not faces: fetching them as 40px avatars
+--- wastes the fetch budget of the pass on every title-heavy page.
+local function is_avatar_candidate(src)
+    if not src then return false end
+    if src:find("/customtitles/", 1, true) then return false end
+    if src:find("/posticons/", 1, true) then return false end
+    return true
+end
+
 --- Rewrite one image tag. Smilies collapse to their typed code (the alt is
 --- empty; the title carries ":code:"); real images become imgref spans that
 --- keep the source URL for the view's tap-to-view.
@@ -190,6 +200,7 @@ end
 posthtml.xml_escape = xml_escape
 posthtml.sanitize_body = sanitize_body
 posthtml.is_smilie_src = is_smilie_src
+posthtml.is_avatar_candidate = is_avatar_candidate
 posthtml.classify_bare_link = classify_bare_link
 
 return posthtml

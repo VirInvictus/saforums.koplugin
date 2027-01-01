@@ -54,6 +54,26 @@ describe("session", function()
                 session.resolve_url("https://f.invalid/x/y", "https://other.invalid/z"))
         end)
 
+        it("resolves scheme-relative redirects onto the base's scheme", function()
+            assert.equals("https://cdn.example.invalid/x.png",
+                session.resolve_url("https://f.invalid/a/b", "//cdn.example.invalid/x.png"))
+        end)
+
+        it("ignores slashes inside the base's query", function()
+            assert.equals("https://f.invalid/showthread.php?threadid=1",
+                session.resolve_url("https://f.invalid/account.php?next=/index.php?json=1",
+                    "showthread.php?threadid=1"))
+            assert.equals("https://f.invalid/t.php?page=2",
+                session.resolve_url("https://f.invalid/t.php?page=1#x", "?page=2"))
+            assert.equals("https://f.invalid/b",
+                session.resolve_url("https://f.invalid", "b"))
+        end)
+
+        it("keeps its helpers out of the global table", function()
+            -- KOReader shares one Lua state across every plugin.
+            assert.is_nil(rawget(_G, "html_query"))
+        end)
+
         it("restores perpage on showthread redirects only", function()
             assert.equals(
                 "https://f.invalid/showthread.php?threadid=1&pagenumber=2&perpage=40",
@@ -125,8 +145,8 @@ describe("session", function()
                 { code = 200, headers = { ["set-cookie"] = "bbuserid=; expires=Thu, 01 Jan 1970 00:00:00 GMT" }, body = "" },
             })
             local s = session.new(transport.request)
-            s:get("https://f.invalid/")            -- logs in
-            local result = s:get("https://f.invalid/t") -- session gone
+            s:get(config.base_url .. "/")            -- logs in
+            local result = s:get(config.base_url .. "/t") -- session gone
             assert.equals("logged_out", result.kind)
             assert.is_false(s:has_session())
         end)
@@ -181,7 +201,7 @@ describe("session", function()
                 { code = 200, headers = { ["set-cookie"] = "bbuserid=9; path=/" }, body = "" },
             })
             local s = session.new(transport.request)
-            s:get("https://f.invalid/")
+            s:get(config.base_url .. "/")
 
             local restored = session.new()
             restored:load(s:to_table())
@@ -260,6 +280,94 @@ describe("cookie host scoping", function()
         assert.is_truthy(session.carries_cookies("https://fi.somethingawful.com/x.png"))
         assert.is_false(session.carries_cookies("https://imgur.invalid/x.png"))
         assert.is_false(session.carries_cookies("https://notsomethingawful.com/x.png"))
+    end)
+
+    it("requires https and ignores host case", function()
+        assert.is_false(session.carries_cookies("http://forums.somethingawful.com/showthread.php"))
+        assert.is_true(session.carries_cookies("https://FORUMS.SOMETHINGAWFUL.COM/index.php"))
+        assert.is_true(session.carries_cookies("https://forums.somethingawful.com:443/index.php"))
+    end)
+
+    it("refuses authorities that only look like the site", function()
+        for _, url in ipairs({
+            "https://forums.somethingawful.com:x@evil.invalid/",
+            "https://forums.somethingawful.com@evil.invalid/",
+            "https://forums.somethingawful.com?@evil.invalid/",
+            "https://forums.somethingawful.com#@evil.invalid/",
+            "https://evil.invalid\\.somethingawful.com/",
+        }) do
+            assert.is_false(session.carries_cookies(url), url)
+        end
+    end)
+
+    it("third-party responses neither plant cookies nor end the session", function()
+        local transport = fake_transport({
+            { code = 200, headers = { ["set-cookie"] = "bbuserid=; path=/, evil=1; path=/" }, body = "img" },
+        })
+        local s = session.new(transport.request)
+        s.jar:load({ bbuserid = { value = "123", path = "/" } })
+        local result = s:get("https://img.thirdparty.invalid/pic.png", { raw = true })
+
+        assert.equals("ok", result.kind)
+        assert.is_true(s:has_session())
+        assert.is_nil(s.jar:get("evil"))
+    end)
+
+    it("reads PHP's deleted cookie as a remote logout", function()
+        local transport = fake_transport({
+            { code = 200, body = "", headers = { ["set-cookie"] =
+                "bbuserid=deleted; expires=Thu, 01-Jan-1970 00:00:01 GMT; Max-Age=0; path=/" } },
+        })
+        local s = session.new(transport.request)
+        s.jar:load({ bbuserid = { value = "123", path = "/" } })
+        assert.equals("logged_out", s:get(config.base_url .. "/index.php").kind)
+        assert.is_false(s:has_session())
+    end)
+end)
+
+describe("redirect handling", function()
+    it("strips any fragment before the next request", function()
+        local transport = fake_transport({
+            { code = 302, headers = { location = "/showthread.php?threadid=1#post123" }, body = "" },
+            { code = 200, headers = {}, body = "" },
+        })
+        local s = session.new(transport.request)
+        local result = s:get(config.base_url .. "/showthread.php?goto=post&postid=123")
+        assert.equals(config.base_url .. "/showthread.php?threadid=1&perpage=40",
+            transport.requests[2].url)
+        assert.is_nil(result.jump_index)
+    end)
+
+    it("turns a redirected POST into a bodyless GET on 301, 302 and 303", function()
+        for _, code in ipairs({ 301, 302, 303 }) do
+            local transport = fake_transport({
+                { code = code, headers = { location = "/done" }, body = "" },
+                { code = 200, headers = {}, body = "" },
+            })
+            session.new(transport.request):request("POST", config.base_url .. "/form", { a = "1" })
+            assert.equals("GET", transport.requests[2].method)
+            assert.is_nil(transport.requests[2].body)
+        end
+    end)
+
+    it("replays a 307 or 308 POST on the site's own hosts only", function()
+        for _, code in ipairs({ 307, 308 }) do
+            local own = fake_transport({
+                { code = code, headers = { location = "/moved" }, body = "" },
+                { code = 200, headers = {}, body = "" },
+            })
+            session.new(own.request):request("POST", config.base_url .. "/form", { a = "1" })
+            assert.equals("POST", own.requests[2].method)
+            assert.matches('name="a"', own.requests[2].body)
+
+            local foreign = fake_transport({
+                { code = code, headers = { location = "https://evil.invalid/" }, body = "" },
+            })
+            local result = session.new(foreign.request):request("POST",
+                config.base_url .. "/account.php", { password = "secret" })
+            assert.equals("http_error", result.kind)
+            assert.equals(1, #foreign.requests)
+        end
     end)
 end)
 

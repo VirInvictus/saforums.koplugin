@@ -39,6 +39,16 @@ someone's creative expression.
   host. The site also sets `bbpassword`; both cookies are long-lived.
 - Cookies persist across KOReader restarts in the plugin's settings file. They are
   credentials: never logged, never committed, never written to any synced location.
+- The session's trust boundary is `somethingawful.com` and its subdomains over
+  https. Cookies are sent to, and accepted from, nowhere else: a third-party
+  image host can neither see the session nor change it. A URL whose authority
+  is anything but a plain `host[:port]` is outside the boundary.
+- A cookie is deleted when the site sends it empty, with the value `deleted`,
+  with `Max-Age` at or below zero, or with an `Expires` at the 1970 epoch. Any
+  other expiry date is ignored, because an e-reader's clock is not reliable
+  enough to judge it.
+- Redirects: 301, 302 and 303 continue as a GET without a body. 307 and 308
+  replay the body only inside the trust boundary.
 - If `bbuserid` disappears after a request that followed one where it was present, the
   session expired server-side. The plugin clears its stored session state and tells the
   user, it does not silently re-login in a loop.
@@ -171,7 +181,10 @@ Thread page:
 - Post container: `table.post` (post id from its `id` attribute minus the `post` prefix);
   1-based index from the `data-idx` attribute.
 - Body: `td.postbody` inner HTML.
-- Author: `dt.author` text; user id from `ul.profilelinks a[href*='userid']`.
+- Author: `dt.author` text; user id from `ul.profilelinks a[href*='userid']`,
+  digits only.
+- Avatar: the first `td.userinfo img` that is not custom-title art
+  (`/customtitles/`) or a post icon (`/posticons/`).
 - Date: `td.postdate` text, formats `MMM d, yyyy h:mm a` or 24-hour variant.
 - Seen marker: row contains `tr.seen1` or `tr.seen2`.
 - Page identity: `body[data-thread]`, `body[data-forum]`; breadcrumbs give the thread
@@ -249,6 +262,8 @@ re-render.
   UI thread; one DNS resolution per host per session is the accepted residual,
   the same exposure the page fetch has). Background fetching is on by default;
   the plugin menu's toggle turns it off; these requests never carry cookies.
+  Only a complete 200 response that is not text, at most 4 MiB, is stored, and
+  it reaches the cache through a temporary file and a rename.
 - Pages: multi-page threads navigate through a native page-selector bar at
   the bottom of the view (newer / page X of Y / older); page changes fetch
   with `noseen=1`. The 3em frog line shows only on the last page.
@@ -353,4 +368,5 @@ commit scraped pages, posts, avatars, or post text. The repo stays public.
   wrappers): the on-device marketplaces regex-extract both for install detection
   and update comparison. `version` stays in lockstep with the `VERSION` file and
   the release tag; a distribution release carries a `.zip` asset, which the
-  Storefront catalog requires.
+  Storefront catalog requires. The zip holds the plugin's runtime files and
+  user documentation only (`.gitattributes`, checked in CI).

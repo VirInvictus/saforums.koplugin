@@ -17,12 +17,17 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # LuaJIT is what KOReader runs on a device.
+        lua: ["5.4", "luajit-2.1"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: leafo/gh-actions-lua@32909a2dea0a48c433aec79e7fcd31b4cd55800f # v13.1.0
         with:
-          luaVersion: "5.4"
+          luaVersion: ${{ matrix.lua }}
 
       - uses: leafo/gh-actions-luarocks@1c4a92caecc8f6850f673cbadfd57b3e555417ce # v6.1.1
 
@@ -31,6 +36,9 @@ jobs:
 
       - name: Run tests
         run: busted spec/unit
+
+      - name: Check release archive contents
+        run: git archive --prefix=saforums.koplugin/ HEAD | tar -t | .github/scripts/check-archive.sh
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -45,17 +53,18 @@ jobs:
 
       - name: Build plugin zip
         run: |
-          VERSION="${GITHUB_REF#refs/tags/v}"
-          git archive --format=zip \
-            --prefix="saforums.koplugin/" \
-            -o "saforums.koplugin-v${VERSION}.zip" HEAD
+          ZIP="saforums.koplugin-${GITHUB_REF_NAME}.zip"
+          git archive --format=zip --prefix="saforums.koplugin/" -o "$ZIP" HEAD
+          unzip -Z1 "$ZIP" | .github/scripts/check-archive.sh
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="${GITHUB_REF#refs/tags/v}"
-          gh release create "${{ github.ref }}" \
-            "saforums.koplugin-v${VERSION}.zip" \
-            --title "v${VERSION}" \
-            --generate-notes
+          .github/scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          TITLE="$(head -n 1 "$RUNNER_TEMP/notes.md" | sed 's/^## //')"
+          gh release create "$GITHUB_REF_NAME" \
+            "saforums.koplugin-${GITHUB_REF_NAME}.zip" \
+            --verify-tag \
+            --title "$TITLE" \
+            --notes-file "$RUNNER_TEMP/notes.md"

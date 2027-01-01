@@ -8,8 +8,22 @@ EPUB builder, not here.
 
 local htmlparser = require("htmlparser")
 local htmltext = require("saforums.htmltext")
+local posthtml = require("saforums.posthtml")
 
 local postspageparser = {}
+
+--- The poster's face: the first sidebar image that is not decoration,
+--- wherever the poster kept it (dedicated slot, custom title, or a wrapping
+--- link). Scheme-relative sources get the site's own scheme.
+local function avatar_src(table_node)
+    for _, img in ipairs(table_node:select("td.userinfo img")) do
+        local src = img.attributes.src
+        if src and src ~= "" and posthtml.is_avatar_candidate(src) then
+            return (src:gsub("^//", "https://"))
+        end
+    end
+    return nil
+end
 
 local function parse_post(table_node)
     local post = { seen = false, author_is_op = false }
@@ -39,16 +53,13 @@ local function parse_post(table_node)
     post.custom_title_html = htmltext.content(title_cell)
     post.custom_title = htmltext.text(title_cell)
 
-    -- Avatar: the first image in the userinfo sidebar, wherever the poster
-    -- kept it (dedicated slot, custom title, or a wrapping link).
-    local avatar_img = table_node:select("td.userinfo img")[1]
-    post.avatar_src = avatar_img and avatar_img.attributes.src or nil
+    post.avatar_src = avatar_src(table_node)
 
     local regdate = table_node:select("dd.registered")[1]
     post.regdate = htmltext.text(regdate)
 
     local profile_link = table_node:select('ul.profilelinks a[href*="userid"]')[1]
-    post.author_id = profile_link and htmltext.query_param(profile_link.attributes.href, "userid") or nil
+    post.author_id = profile_link and htmltext.id_param(profile_link.attributes.href, "userid") or nil
 
     post.body_html = htmltext.content(table_node:select("td.postbody")[1])
 

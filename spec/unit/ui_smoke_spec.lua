@@ -161,6 +161,28 @@ preload("ui/widget/container/widgetcontainer", {
 
 local ui = require("saforums.ui")
 
+-- Tests override functions on these shared stub tables freely; every
+-- override is undone after the test, so none can silence another test's
+-- assertions (the recording uimanager above all).
+local shared_stubs = {
+    require("ui/uimanager"), require("device").input, widget, dispatcher_stub,
+}
+local originals = {}
+
+before_each(function()
+    for i, stub in ipairs(shared_stubs) do
+        originals[i] = {}
+        for key, value in pairs(stub) do originals[i][key] = value end
+    end
+end)
+
+after_each(function()
+    for i, stub in ipairs(shared_stubs) do
+        for key in pairs(stub) do stub[key] = nil end
+        for key, value in pairs(originals[i]) do stub[key] = value end
+    end
+end)
+
 -- Wave A interaction helpers: the widget stubs hand back the options
 -- tables they were built with, so the view tree is walkable and the tap
 -- callbacks are invocable directly.
@@ -366,7 +388,6 @@ describe("device UI (smoke)", function()
         local menu_items = {}
         menus[1]:addToMainMenu(menu_items)
         assert.equals("tools", menu_items.saforums.sorting_hint)
-        dispatcher_stub.registerAction = function() end
     end)
 
     it("the avatar network toggle defaults on and persists a flip", function()
@@ -545,7 +566,6 @@ describe("wave A: reading parity interactions", function()
         shown_dialog.getInputText = function() return "9" end
         shown_dialog.buttons[1][2].callback()
         assert.is_nil(jumped)
-        package.loaded["ui/uimanager"].show = function() end
     end)
 
     it("role badges render after the name and forums can hide the regdate", function()
@@ -607,7 +627,6 @@ describe("wave A: reading parity interactions", function()
 
         instance:copy_post_bbcode({ thread_id = "42" }, { id = "77" })
         assert.equals("[quote=dude]hi & bye[/quote]", clipboard)
-        package.loaded["device"].input.setClipboardText = function() end
     end)
 
     it("copy post BBcode reports a missing quote form instead of pasting junk", function()
@@ -623,7 +642,6 @@ describe("wave A: reading parity interactions", function()
         instance:copy_post_bbcode({ thread_id = "42" }, { id = "77" })
         assert.is_nil(clipboard)
         assert.is_truthy(told)
-        package.loaded["device"].input.setClipboardText = function() end
     end)
 end)
 
@@ -685,8 +703,6 @@ describe("wave A: post actions", function()
         assert.equals(5, posted.fields.index)
         assert.equals(5, seen_to)
 
-        package.loaded["ui/widget/buttondialog"].new = function(_, options) return options end
-        package.loaded["device"].input.setClipboardText = function() end
     end)
     it("images open in the viewer from the cache; dead ones say so", function()
         local instance = ui.new()
@@ -711,7 +727,6 @@ describe("wave A: post actions", function()
         instance:open_image("https://img.fixture.invalid/dead.png", "[image: dead.png]")
         assert.is_truthy(shown_widget and shown_widget.text
             and shown_widget.text:find("[dead image: [image: dead.png]]", 1, true))
-        package.loaded["ui/uimanager"].show = function() end
     end)
 
     it("image caching degrades gracefully when the disk refuses", function()
@@ -770,7 +785,7 @@ describe("wave B: lists and bookmarks", function()
             return options
         end
 
-        instance_never = ui.new()
+        local instance_never = ui.new()
         instance_never:thread_hold_menu({ id = "1", title = "T" }, "forum")
         local labels = capture_button_labels(captured)
         assert.truthy(has_text(labels, "Mark read"))
@@ -779,15 +794,13 @@ describe("wave B: lists and bookmarks", function()
         assert.truthy(has_text(labels, "Add bookmark"))
         assert.falsy(has_text(labels, "Remove bookmark"))
 
-        instance_seen = ui.new()
+        local instance_seen = ui.new()
         instance_seen:thread_hold_menu({ id = "2", title = "T", unread_count = 3, replies = 50 }, "forum")
         labels = capture_button_labels(captured)
         assert.truthy(has_text(labels, "Mark unread"))
         assert.falsy(has_text(labels, "Mark read"))
         assert.truthy(has_text(labels, "Open at first unread"))
         assert.truthy(has_text(labels, "Open last page (2)"))
-
-        buttondialog.new = function(_, options) return options end
     end)
 
     it("tap branches: continue for unread threads, browse otherwise", function()
@@ -848,7 +861,6 @@ describe("wave B: lists and bookmarks", function()
         instance:show_thread_list("46", 1, "T")
         assert.equals(1, fetched)
 
-        package.loaded["ui/uimanager"].show = function() end
     end)
 end)
 
@@ -883,7 +895,6 @@ describe("wave B: forums index", function()
         assert.is_truthy(group.group)
         menu_options.onMenuSelect(menu_options, group)
         assert.is_truthy(instance.forums_state.collapsed["1"])
-        package.loaded["ui/widget/menu"].new = function(_, options) return options end
     end)
 end)
 
@@ -914,7 +925,21 @@ describe("wave B: back-stack", function()
 
         menu_options.onMenuSelect(menu_options, menu_options.item_table[1]) -- Refresh
         assert.equals(1, closed_count)
+    end)
+end)
 
-        package.loaded["ui/uimanager"].close = function() end
+describe("stub hygiene", function()
+    it("the recording uimanager survives every override above", function()
+        local uimanager = package.loaded["ui/uimanager"]
+        for _, name in ipairs({ "show", "close" }) do
+            local before = #uimanager.calls
+            uimanager[name](uimanager, {})
+            assert.equals(name, (uimanager.calls[before + 1] or {})[1])
+        end
+    end)
+
+    it("no spec leaks its locals into the global table", function()
+        assert.is_nil(rawget(_G, "instance_never"))
+        assert.is_nil(rawget(_G, "instance_seen"))
     end)
 end)

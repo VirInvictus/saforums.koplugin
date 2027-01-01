@@ -30,7 +30,7 @@ local function parse_row(row)
 
     local author_link = row:select("td.author a")[1]
     thread.author_name = htmltext.text(author_link)
-    thread.author_id = author_link and htmltext.query_param(author_link.attributes.href, "userid") or nil
+    thread.author_id = author_link and htmltext.id_param(author_link.attributes.href, "userid") or nil
 
     local lastseen = row:select("div.lastseen")[1]
     if lastseen then

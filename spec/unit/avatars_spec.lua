@@ -123,3 +123,82 @@ describe("avatars fetch-budget filter", function()
         assert.is_false(avatars.is_avatar_candidate(nil))
     end)
 end)
+
+describe("avatar cache safety", function()
+    local root, dir
+    local src = "https://fi.fixture.invalid/avatars/103.gif"
+
+    before_each(function()
+        root = os.tmpname()
+        os.remove(root)
+        lfs.mkdir(root)
+        dir = root .. "/avatars"
+    end)
+
+    after_each(function()
+        for _, base in ipairs({ dir, root }) do
+            if lfs.attributes(base, "mode") then
+                for entry in lfs.dir(base) do
+                    if entry ~= "." and entry ~= ".." then os.remove(base .. "/" .. entry) end
+                end
+                lfs.rmdir(base)
+            end
+        end
+    end)
+
+    local function read(path)
+        local handle = assert(io.open(path, "rb"))
+        local bytes = handle:read("*a")
+        handle:close()
+        return bytes
+    end
+
+    it("store writes the bytes, creating the directory, and leaves no temp file", function()
+        assert.equals(dir .. "/103.gif", avatars.store(dir, "103", src, "GIFDATA"))
+        assert.equals("GIFDATA", read(dir .. "/103.gif"))
+        assert.is_nil(lfs.attributes(dir .. "/103.gif.tmp", "mode"))
+        assert.equals(dir .. "/103.gif", avatars.store(dir, 103, src, "NEWER"))
+        assert.equals("NEWER", read(dir .. "/103.gif"))
+    end)
+
+    it("store refuses missing arguments and empty bodies", function()
+        assert.is_nil(avatars.store(nil, "103", src, "x"))
+        assert.is_nil(avatars.store(dir, nil, src, "x"))
+        assert.is_nil(avatars.store(dir, "103", nil, "x"))
+        assert.is_nil(avatars.store(dir, "103", src, nil))
+        assert.is_nil(avatars.store(dir, "103", src, ""))
+        assert.is_nil(lfs.attributes(dir, "mode"))
+    end)
+
+    it("ids that are not numbers never reach the disk or the network", function()
+        for _, id in ipairs({ "../escaped", "1/2", "", "12x", "../../3" }) do
+            local session = fake_session()
+            assert.is_nil(avatars.store(dir, id, src, "x"), id)
+            assert.is_nil(avatars.ensure(dir, session, id, src), id)
+            assert.equals(0, #session.fetches)
+        end
+        assert.is_nil(lfs.attributes(root .. "/escaped.gif", "mode"))
+        assert.is_nil(lfs.attributes(dir, "mode"))
+    end)
+
+    it("an empty cached file is a miss, and the refetch replaces it", function()
+        lfs.mkdir(dir)
+        assert(io.open(dir .. "/103.gif", "w")):close()
+        assert.is_nil(avatars.ensure(dir, fake_session(), "103", src, { fetch = false }))
+        local session = fake_session()
+        assert.equals(dir .. "/103.gif", avatars.ensure(dir, session, "103", src))
+        assert.equals(1, #session.fetches)
+        assert.is_true(#read(dir .. "/103.gif") > 0)
+    end)
+
+    it("a failed rename keeps the old face and cleans up", function()
+        avatars.store(dir, "103", src, "OLD")
+        local real_rename = os.rename
+        os.rename = function() return nil, "no space" end
+        local result = avatars.store(dir, "103", src, "NEW")
+        os.rename = real_rename
+        assert.is_nil(result)
+        assert.equals("OLD", read(dir .. "/103.gif"))
+        assert.is_nil(lfs.attributes(dir .. "/103.gif.tmp", "mode"))
+    end)
+end)

@@ -122,3 +122,32 @@ describe("postspageparser pagination", function()
         assert.equals(40, result.pagination.per_page)
     end)
 end)
+
+describe("postspageparser sidebar edge cases", function()
+    local function sidebar(images, userid)
+        return postspageparser.parse([[<html><body data-thread="1" data-forum="2">
+        <table class="post" id="post9" data-idx="1"><tr>
+        <td class="userinfo"><dl class="userinfo"><dt class="author">A</dt>
+        <dd class="title">]] .. images .. [[</dd></dl><ul class="profilelinks">
+        <li><a href="member.php?action=getinfo&amp;userid=]] .. userid .. [[">P</a></li></ul></td>
+        <td class="postbody">x</td></tr></table></body></html>]]).posts[1]
+    end
+
+    it("looks past decoration to the real avatar", function()
+        local post = sidebar('<img src="https://fi.somethingawful.com/customtitles/badge.gif">'
+            .. '<img src="https://fi.somethingawful.com/posticons/7.gif">'
+            .. '<img src="https://fi.somethingawful.com/avatars/42.png">', "42")
+        assert.equals("https://fi.somethingawful.com/avatars/42.png", post.avatar_src)
+        assert.equals("42", post.author_id)
+    end)
+
+    it("gives scheme-relative avatars a scheme", function()
+        assert.equals("https://fi.fixture.invalid/avatars/4.png",
+            sidebar('<img src="//fi.fixture.invalid/avatars/4.png">', "4").avatar_src)
+    end)
+
+    it("accepts only numeric author ids", function()
+        assert.is_nil(sidebar("", "../../escape").author_id)
+        assert.is_nil(sidebar("", "").author_id)
+    end)
+end)
