@@ -113,8 +113,10 @@ The plugin acts as the user's own browser session, at human pace:
 - Lists render from cache when the cache is fresh: forum lists 15 minutes,
   bookmarks 10 minutes, the forums index 6 hours, announcement bodies 20 hours
   per forum. A stale list renders from cache immediately and refetches in the
-  background (stale-while-revalidate); an explicit refresh always bypasses the
-  cache. The cache persists with the plugin's settings, so freshness survives
+  background (stale-while-revalidate), replacing the list on screen unless the
+  reader has opened something else since. An explicit refresh always bypasses the
+  cache. Anything that changes read state, a bookmark or a star, including
+  continuing a thread and marking it read to a post, drops the cached lists. The cache persists with the plugin's settings, so freshness survives
   restarts.
 - Read-only through Phase 5: the plugin never issues a request that creates or
   modifies content. The only POSTs are login, `action=setseen`/`action=resetseen`,

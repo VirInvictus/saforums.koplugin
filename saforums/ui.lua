@@ -255,6 +255,7 @@ end
 
 function SaforumsUI:show_forum_index(opts)
     opts = opts or {}
+    self._list_token = nil -- a list refetch must not swap this menu out
     local cached = self.cache:get("index")
     local fresh = cached ~= nil and self.cache:fresh("index", config.cache_ttl_index)
     if cached then
@@ -264,6 +265,8 @@ function SaforumsUI:show_forum_index(opts)
         return
     end
     self:ensure_session(function()
+        local token = {}
+        self._list_token = token
         self:when_online(function()
             local result = self.session:get(config.base_url .. "/index.php?json=1")
             if self:show_result_error(result) then return end
@@ -275,11 +278,15 @@ function SaforumsUI:show_forum_index(opts)
             local parsed = indexparser.parse(document)
             self.cache:put("index", parsed.flat)
             self:save_list_state()
-            if cached then
-                self:message(_("Forum list refreshed."), 1)
-            else
+            if not cached then
+                self:render_forum_index(parsed.flat)
+                return
+            end
+            if self._list_token == token then
+                pcall(function() UIManager:close(self._last_menu) end)
                 self:render_forum_index(parsed.flat)
             end
+            self:message(_("Forum list refreshed."), 1)
         end)
     end)
 end
@@ -314,7 +321,7 @@ function SaforumsUI:render_forum_index(flat)
     local by_id = {}
     for _idx, forum in ipairs(flat) do by_id[forum.id] = forum end
     if #self.forums_state.favorites > 0 then
-        items[#items + 1] = { text = _("Favorites:"), no_action = true }
+        items[#items + 1] = { text = _("Favorites:"), no_action = true, keep_menu = true }
         for _idx, id in ipairs(self.forums_state.favorites) do
             local forum = by_id[id]
             if forum then
@@ -322,6 +329,7 @@ function SaforumsUI:render_forum_index(flat)
                     text = forum.title,
                     forum_id = forum.id,
                     forum_title = forum.title,
+                    keep_menu = true,
                 }
             end
         end
@@ -458,7 +466,9 @@ function SaforumsUI:show_bookmarks(page_number, opts)
     opts = opts or {}
     local url = config.base_url .. "/bookmarkthreads.php?action=view"
         .. "&perpage=" .. config.perpage .. "&pagenumber=" .. page_number
-    self:render_thread_list(url, page_number, _("Bookmarks"), "bookmarks", nil, opts)
+    self:ensure_session(function()
+        self:render_thread_list(url, page_number, _("Bookmarks"), "bookmarks", nil, opts)
+    end)
 end
 
 function SaforumsUI:list_cache_key(source, forum_id, page_number)
@@ -506,8 +516,7 @@ function SaforumsUI:render_thread_list(list_url, page_number, title, source, for
     end)
 end
 
---- List cache entries for lists a mutation just invalidated (read state,
---- bookmarks, stars all change what the lists show).
+--- Drop every cached thread list; the forum index stays.
 function SaforumsUI:forget_list_cache()
     local doomed = {}
     for key in pairs(self.cache.entries) do
@@ -518,6 +527,13 @@ function SaforumsUI:forget_list_cache()
     for _idx, key in ipairs(doomed) do
         self.cache:forget(key)
     end
+end
+
+--- Read state, a bookmark or a star changed on the server: drop the cached
+--- lists that still show the old one.
+function SaforumsUI:lists_changed()
+    self:forget_list_cache()
+    self:save_list_state()
 end
 
 function SaforumsUI:bookmark_filter_label(key)
@@ -715,8 +731,7 @@ function SaforumsUI:show_tag_filter_menu(parsed, page_number, title, forum_id)
         flat[#flat + 1] = { text = label, callback = function()
             UIManager:close(dialog)
             self.tag_filters[key] = tag_id or nil
-            self:forget_list_cache()
-            self:save_list_state()
+            self:lists_changed()
             pcall(function() UIManager:close(self._last_menu) end)
             self:show_thread_list(forum_id, 1, title)
         end }
@@ -846,8 +861,7 @@ function SaforumsUI:mark_thread_read(thread)
         local result = self.session:get(config.base_url .. "/showthread.php?threadid=" .. thread.id
             .. "&perpage=" .. config.perpage .. "&goto=lastpost")
         if result.kind == "ok" then
-            self:forget_list_cache()
-            self:save_list_state()
+            self:lists_changed()
             self:message(_("Thread marked read."), 2)
         else
             self:show_result_error(result)
@@ -860,8 +874,7 @@ function SaforumsUI:mark_thread_unread(thread)
         local result = self.session:request("POST", config.base_url .. "/showthread.php",
             { threadid = thread.id, action = "resetseen", json = "1" })
         if result.kind == "ok" then
-            self:forget_list_cache()
-            self:save_list_state()
+            self:lists_changed()
             self:message(_("Thread marked unread."), 2)
         else
             self:show_result_error(result)
@@ -874,8 +887,7 @@ function SaforumsUI:set_bookmark(thread, adding)
         local result = self.session:request("POST", config.base_url .. "/bookmarkthreads.php",
             { json = "1", action = adding and "add" or "remove", threadid = thread.id })
         if result.kind == "ok" then
-            self:forget_list_cache()
-            self:save_list_state()
+            self:lists_changed()
             self:message(adding and _("Bookmarked.") or _("Bookmark removed."), 2)
         else
             self:show_result_error(result)
@@ -914,8 +926,7 @@ function SaforumsUI:set_star(thread, category)
         local result = self.session:request("POST", config.base_url .. "/bookmarkthreads.php",
             { json = "1", action = "add", threadid = thread.id, category_id = tostring(category) })
         if result.kind == "ok" then
-            self:forget_list_cache()
-            self:save_list_state()
+            self:lists_changed()
             self:message(_("Star set."), 2)
         else
             self:show_result_error(result)
@@ -927,6 +938,7 @@ end
 --- from its td.postbody cells, cached per forum, and read state is local,
 --- tracked by title (spec: Read state).
 function SaforumsUI:open_announcement(forum_id, announcement)
+    self._list_token = nil -- as in open_thread: no swap beneath the reader
     self:message(_("Fetching announcement…"))
     self:when_online(function()
         local key = "announcements:" .. tostring(forum_id)
@@ -1000,6 +1012,9 @@ function SaforumsUI:open_thread(thread, opts)
         end
         local result = self.session:get(url)
         if self:show_result_error(result) then return end
+        if mode == "continue" then
+            self:lists_changed() -- the fetch itself marked the page read
+        end
         local parsed = postspageparser.parse(result.body or "")
         if #parsed.posts == 0 then
             self:message(_("No posts found on that page."), 3)
@@ -1227,13 +1242,15 @@ function SaforumsUI:show_post_menu(view, post)
             self:copy_text(self:post_plain_text(post), _("Post text copied."))
         end,
     }
-    buttons[#buttons + 1] = {
-        text = _("Mark read to here"),
-        callback = function()
-            UIManager:close(dialog)
-            self:mark_read_to_here(view, post)
-        end,
-    }
+    if view.thread_id and post.index then
+        buttons[#buttons + 1] = {
+            text = _("Mark read to here"),
+            callback = function()
+                UIManager:close(dialog)
+                self:mark_read_to_here(view, post)
+            end,
+        }
+    end
     buttons[#buttons + 1] = {
         text = _("Close"),
         callback = function()
@@ -1266,10 +1283,12 @@ function SaforumsUI:copy_post_bbcode(view, post)
 end
 
 function SaforumsUI:mark_read_to_here(view, post)
+    if not view.thread_id or not post.index then return end
     self:when_online(function()
         local result = self.session:request("POST", config.base_url .. "/showthread.php",
             { action = "setseen", threadid = view.thread_id, index = post.index })
         if result.kind == "ok" then
+            self:lists_changed()
             view:set_seen_up_to(post.index)
             self:message(_("Marked read to post #") .. post.index .. ".", 2)
         else

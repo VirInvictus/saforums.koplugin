@@ -1111,6 +1111,158 @@ describe("wave B: forums index", function()
     end)
 end)
 
+describe("browsing state", function()
+    -- A UI whose menus and fetches are recorded, and that answers every
+    -- fetch with body.
+    local function recorded(body, result_extra)
+        local instance = ui.new()
+        local log = { menus = {}, closed = {}, urls = {} }
+        instance.session.has_session = function() return true end
+        instance.session.get = function(_, url)
+            log.urls[#log.urls + 1] = url
+            local result = { kind = "ok", code = 200, body = body }
+            for key, value in pairs(result_extra or {}) do result[key] = value end
+            return result
+        end
+        package.loaded["ui/widget/menu"].new = function(_, options)
+            if options.item_table then log.menus[#log.menus + 1] = options end
+            return options
+        end
+        package.loaded["ui/uimanager"].close = function(_, w)
+            if w then log.closed[w] = true end
+        end
+        return instance, log
+    end
+
+    local function titles(menu)
+        local out = {}
+        for _i, item in ipairs(menu.item_table) do out[#out + 1] = item.text end
+        return table.concat(out, "|")
+    end
+
+    local function seed_lists(instance)
+        instance.cache:put("bookmarks:1", { threads = {} })
+        instance.cache:put("forumlist:46:1", { threads = {} })
+        instance.cache:put("index", {})
+    end
+
+    local function assert_lists_forgotten(instance)
+        assert.is_nil(instance.cache:get("bookmarks:1"))
+        assert.is_nil(instance.cache:get("forumlist:46:1"))
+        assert.is_not_nil(instance.cache:get("index"))
+    end
+
+    local function page(name)
+        local file = io.open("spec/fixtures/" .. name, "r")
+        local html = file:read("*a")
+        file:close()
+        return html
+    end
+
+    local OLD_INDEX = { { id = "9", title = "Old Forum", depth = 0, has_threads = true } }
+
+    it("bookmarks ask for a login before any fetch", function()
+        local instance, log = recorded("")
+        instance.session.has_session = function() return false end
+        local resume
+        instance.prompt_login = function(_, then_run) resume = then_run end
+        instance:show_bookmarks(1)
+        assert.equals(0, #log.urls)
+        resume()
+        assert.equals(1, #log.urls)
+        assert.matches("bookmarkthreads%.php", log.urls[1])
+    end)
+
+    it("refreshing the forum list shows the refreshed list", function()
+        local instance, log = recorded(page("index.json"))
+        instance.cache:put("index", OLD_INDEX)
+        instance:show_forum_index({ force = true })
+        assert.equals(2, #log.menus)
+        assert.matches("Old Forum", titles(log.menus[1]))
+        assert.is_true(log.closed[log.menus[1]])
+        assert.matches("General Discussion", titles(log.menus[2]))
+        assert.falsy(titles(log.menus[2]):find("Old Forum"))
+    end)
+
+    it("a late forum index never replaces what the reader opened meanwhile", function()
+        local instance, log = recorded(page("index.json"))
+        instance.cache:put("index", OLD_INDEX)
+        local pending
+        instance.when_online = function(_, action) pending = action end
+        instance:show_forum_index({ force = true })
+        instance._list_token = nil -- what opening a thread does
+        pending()
+        assert.equals(1, #log.menus)
+        assert.is_nil(log.closed[log.menus[1]])
+        assert.matches("General Discussion", instance.cache:get("index")[1].title)
+    end)
+
+    it("the favorites header and rows keep the forum list open", function()
+        local instance, log = recorded("")
+        instance.forums_state.favorites = { "9" }
+        instance:render_forum_index(OLD_INDEX)
+        local menu = log.menus[1]
+        assert.equals("Favorites:", menu.item_table[2].text)
+        menu.onMenuSelect(menu, menu.item_table[2])
+        assert.is_nil(log.closed[menu])
+        local opened
+        instance.show_thread_list = function(_, id) opened = id end
+        menu.onMenuSelect(menu, menu.item_table[3])
+        assert.equals("9", opened)
+        assert.is_nil(log.closed[menu])
+    end)
+
+    it("opening an announcement cancels a pending list swap", function()
+        local instance = recorded('<table><tr><td class="postbody">words</td></tr></table>')
+        instance._list_token = {}
+        instance:open_announcement("46", { title = "a" })
+        assert.is_nil(instance._list_token)
+    end)
+
+    it("continuing a thread drops the cached lists; browsing keeps them", function()
+        package.loaded["luasettings"].__store["saforums_fetch_avatars"] = false
+        local instance = recorded(page("postspage.html"))
+        seed_lists(instance)
+        instance:open_thread({ id = "1" }, { page = 1, mode = "browse" })
+        assert.is_not_nil(instance.cache:get("bookmarks:1"))
+        instance:open_thread({ id = "1" }, { mode = "continue" })
+        package.loaded["luasettings"].__store["saforums_fetch_avatars"] = nil
+        assert_lists_forgotten(instance)
+    end)
+
+    it("marking read to a post drops the cached lists", function()
+        local instance = recorded("")
+        instance.session.request = function() return { kind = "ok" } end
+        seed_lists(instance)
+        instance:mark_read_to_here({ thread_id = "1", set_seen_up_to = function() end }, { index = 3 })
+        assert_lists_forgotten(instance)
+    end)
+
+    it("posts without a number open fine and offer no mark-read", function()
+        package.loaded["luasettings"].__store["saforums_fetch_avatars"] = false
+        local html = page("postspage.html"):gsub(' data%-idx="%d"', "")
+        local instance = recorded(html, { jump_index = 3 })
+        local shown
+        package.loaded["ui/uimanager"].show = function(_, w) if w.posts then shown = w end end
+        instance:open_thread({ id = "1" }, { mode = "continue" })
+        package.loaded["luasettings"].__store["saforums_fetch_avatars"] = nil
+        assert.is_true(shown.posts[2].seen)
+        assert.is_false(shown.posts[3].seen)
+
+        local posted = false
+        instance.session.request = function() posted = true return { kind = "ok" } end
+        instance:mark_read_to_here(shown, shown.posts[1])
+        assert.is_false(posted)
+
+        local dialog
+        package.loaded["ui/widget/buttondialog"].new = function(_, options) dialog = options return options end
+        instance:show_post_menu(shown, shown.posts[1])
+        for _i, button in ipairs(dialog.buttons[1]) do
+            assert.are_not.equal("Mark read to here", button.text)
+        end
+    end)
+end)
+
 describe("wave B: back-stack", function()
     it("thread taps keep the list stacked beneath; other taps still close it", function()
         local instance = ui.new()

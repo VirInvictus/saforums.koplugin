@@ -1,5 +1,19 @@
 # patchnotes
 
+## v0.5.7 (2027-01-01): Fix stale lists and thread-open crashes
+
+- "Refresh forum list" shows the refreshed list. It used to fetch the new one
+  and leave the old one on screen.
+- Unread counts are fetched again after you continue a thread or mark it read
+  to a post, instead of showing the old numbers for up to 15 minutes.
+- Opening Bookmarks while logged out asks you to log in.
+- Tapping the "Favorites:" heading no longer closes the forum list, and
+  backing out of a favorite forum returns to it.
+- A list that finishes updating in the background no longer covers the
+  announcement you are reading.
+- A post without a post number no longer crashes the thread. "Mark read to
+  here" is only offered where it can work.
+
 ## v0.5.6 (2027-01-01): Show quotes, punctuation and images correctly
 
 Reading fixes: what the poster wrote is what you see.
