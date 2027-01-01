@@ -22,6 +22,7 @@ local logger = require("logger")
 local _ = require("gettext")
 
 local config = require("saforums.config")
+local diskcache = require("saforums.diskcache")
 local htmltext = require("saforums.htmltext")
 local indexparser = require("saforums.indexparser")
 local json = require("saforums.json")
@@ -1005,17 +1006,20 @@ function SaforumsUI:open_thread(thread, opts)
             return
         end
 
-        -- Where to land: an explicit jump target wins; else the first post
-        -- the page still reports unseen.
-        local jump_index = result.jump_index
-        if not jump_index then
-            for _idx, post in ipairs(parsed.posts) do
+        -- Where to land: the redirect's #pti<N> wins, else the first post
+        -- the page still reports unseen. N counts rows on this page, while
+        -- post.index counts through the whole thread.
+        local landing = result.jump_index and math.min(result.jump_index, #parsed.posts)
+        if not landing then
+            for position, post in ipairs(parsed.posts) do
                 if not post.seen then
-                    jump_index = post.index
+                    landing = position
                     break
                 end
             end
         end
+        local landing_post = parsed.posts[landing]
+        local jump_index = landing_post and landing_post.index
 
         local thread_id = parsed.thread_id or thread.id
         local pagination = parsed.pagination or {}
@@ -1024,9 +1028,9 @@ function SaforumsUI:open_thread(thread, opts)
 
         -- Continue-mode: seen tint approximates the pre-view state (the
         -- fetch itself marks the page read server-side).
-        if mode == "continue" and jump_index then
-            for _idx, post in ipairs(parsed.posts) do
-                post.seen = post.index < jump_index
+        if mode == "continue" and landing then
+            for position, post in ipairs(parsed.posts) do
+                post.seen = position < landing
             end
         end
 
@@ -1274,46 +1278,82 @@ function SaforumsUI:mark_read_to_here(view, post)
     end)
 end
 
+-- Two independent polynomial hashes, so together they tell any two real URLs
+-- apart. The moduli keep every product inside a double's exact range, which
+-- is what lets this stay plain Lua 5.1.
+local function url_hash(url)
+    local a, b = 0, 0
+    for i = 1, #url do
+        local byte = url:byte(i)
+        a = (a * 257 + byte) % 17592186044399
+        b = (b * 263 + byte) % 8796093022151
+    end
+    return string.format("%.0f-%.0f", a, b)
+end
+
+-- KOReader picks the viewer by extension (its contents decide the decoder),
+-- and refuses ones it does not know, like an attachment.php's.
+local VIEWER_EXTENSIONS = { gif = true, jpg = true, jpeg = true, png = true, svg = true, webp = true }
+
+local function image_cache_path(src)
+    local _mime, ext = require("saforums.avatars").mime_for(src)
+    return data_dir() .. "/images/" .. url_hash(src) .. "."
+        .. (VIEWER_EXTENSIONS[ext] and ext or "png")
+end
+
 --- Cache a fetched image under the data dir, keyed by its URL. Returns the
 --- path, or nil when the disk refuses.
 function SaforumsUI:cache_image(src, bytes)
-    local dir = data_dir() .. "/images"
-    if not lfs.attributes(dir, "mode") then
-        local created = lfs.mkdir(dir)
-        if not created then
-            logger.warn("saforums: image cache dir unusable:", dir)
-            return nil
-        end
-    end
-    local stem = (src:gsub("[^%w]", "")):sub(1, 96)
-    local _, ext = require("saforums.avatars").mime_for(src)
-    local path = dir .. "/" .. stem .. "-" .. #src .. "." .. ext
-    if lfs.attributes(path, "mode") then
-        return path
-    end
-    local file = io.open(path, "wb")
-    if not file then
-        logger.warn("saforums: cannot write image cache:", path)
+    if not diskcache.ensure_dir(data_dir())
+        or not diskcache.ensure_dir(data_dir() .. "/images") then
         return nil
     end
-    file:write(bytes)
-    file:close()
-    return path
+    local path = image_cache_path(src)
+    return diskcache.write(path, bytes) and path or nil
 end
 
---- Tap on an image block: fetch and show it full-screen; a dead fetch says
---- so in the image's own words.
+-- A host that answers an image URL with a web page has no image for us; kept
+-- out of the cache, or the page would stand in for the image forever.
+local function is_web_page(bytes)
+    local head = bytes:sub(1, 256):lower()
+    return head:match("^%s*<!doctype html") ~= nil or head:match("^%s*<html") ~= nil
+end
+
+--- Tap on an image block: show it full-screen, from the cache when it was
+--- viewed before. A dead fetch says so in the image's own words.
 function SaforumsUI:open_image(src, label)
+    local function show(path)
+        local ImageViewer = require("ui/widget/imageviewer")
+        UIManager:show(ImageViewer:new{
+            file = path,
+            fullscreen = true,
+            with_title_bar = true,
+            title_text = label or _("image"),
+        })
+    end
+
+    local cached = image_cache_path(src)
+    if diskcache.has(cached) then
+        show(cached)
+        return
+    end
+
     self:message(_("Fetching image…"))
     self:when_online(function()
-        local result = self.session:get(src, { raw = true })
+        local result = self.session:get(src, {
+            raw = true,
+            block_timeout = config.image_block_timeout,
+            total_timeout = config.image_total_timeout,
+        })
         if result.kind == "cloudflare" then
             self:show_result_error(result)
             return
         end
-        if result.kind ~= "ok" or not result.body or #result.body == 0 then
+        if result.kind ~= "ok" or not result.body or #result.body == 0
+            or is_web_page(result.body) then
+            local name = label and (label:match("^%[[%a ]*image: (.*)%]$") or label)
             UIManager:show(InfoMessage:new{
-                text = _("[dead image: ") .. (label or _("image")) .. "]",
+                text = _("[dead image: ") .. (name or _("image")) .. "]",
                 timeout = 4,
             })
             return
@@ -1323,13 +1363,7 @@ function SaforumsUI:open_image(src, label)
             self:message(_("Could not store the image."), 3)
             return
         end
-        local ImageViewer = require("ui/widget/imageviewer")
-        UIManager:show(ImageViewer:new{
-            file = path,
-            fullscreen = true,
-            with_title_bar = true,
-            title_text = label or _("image"),
-        })
+        show(path)
     end)
 end
 

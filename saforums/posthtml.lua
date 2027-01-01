@@ -13,15 +13,25 @@ local htmltext = require("saforums.htmltext")
 
 local posthtml = {}
 
--- Entities the source HTML uses that strict XML will not accept by name.
-local entity_to_numeric = {
-    nbsp = "&#160;", hellip = "&#8230;", mdash = "&#8212;", ndash = "&#8211;",
-    ldquo = "&#8220;", rdquo = "&#8221;", lsquo = "&#8216;", rsquo = "&#8217;",
-    laquo = "&#171;", raquo = "&#187;", copy = "&#169;", reg = "&#174;",
-    trade = "&#8482;", eacute = "&#233;", egrave = "&#232;", agrave = "&#224;",
-    ccedil = "&#231;", ouml = "&#246;", uuml = "&#252;", auml = "&#228;",
-    szlig = "&#223;",
+-- What each named entity becomes in the sanitizer's output: XML's own five
+-- stay as they are, the rest go numeric, because strict XML knows no others.
+local entity_forms = {
+    amp = "&amp;", lt = "&lt;", gt = "&gt;", quot = "&quot;", apos = "&apos;",
 }
+for name, codepoint in pairs(htmltext.entity_codepoints) do
+    entity_forms[name] = ("&#%d;"):format(codepoint)
+end
+
+--- Normalize one "&..." candidate: a real entity keeps its meaning, and
+--- anything else is a bare ampersand. One pass over the text, so output is
+--- never read back as input and nothing gets escaped twice.
+local function normalize_entity(body)
+    if body:match("^#%d+;$") or body:match("^#x%x+;$") then
+        return "&" .. body
+    end
+    local name = body:match("^(%a+);$")
+    return name and entity_forms[name] or ("&amp;" .. body)
+end
 
 local function xml_escape(s)
     return (s:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
@@ -45,6 +55,11 @@ local function anchor_text(body)
     return htmltext.trim(htmltext.decode_entities((body:gsub("<[^>]*>", ""))))
 end
 
+--- Last path segment of a URL, without its query or fragment.
+local function url_filename(url)
+    return url:gsub("[?#].*$", ""):match("([^/]+)$")
+end
+
 --- The site's media embeds are bare links the reference client recognizes by
 --- shape (host and path facts mined from it). Each becomes a labeled
 --- placeholder span; anything unrecognized keeps its anchor (and therefore
@@ -52,7 +67,7 @@ end
 local function classify_bare_link(href)
     local host, path = href:match("^https?://([^/]+)(/.*)$")
     if not host then return nil end
-    host = host:lower()
+    host = host:lower():gsub(":%d+$", "")
 
     local status_id = path and path:match("/status%w*/(%d+)")
     if status_id and (host == "twitter.com" or host == "x.com"
@@ -65,14 +80,13 @@ local function classify_bare_link(href)
         return "[bluesky post]"
     end
 
-    if href:find("youtu", 1, true) then
+    if host == "youtu.be" or host == "youtube.com" or host:match("%.youtube%.com$") then
         return "[video: youtube]"
     end
 
-    local file = href:match("([^/]+)$") or ""
-    if file:lower():match("%.png$") or file:lower():match("%.jpe?g$")
-        or file:lower():match("%.gif$") or file:lower():match("%.webp$")
-        or file:lower():match("%.bmp$") then
+    local file = (url_filename(path) or ""):lower()
+    if file:match("%.png$") or file:match("%.jpe?g$") or file:match("%.gif$")
+        or file:match("%.webp$") or file:match("%.bmp$") then
         return "image"
     end
 
@@ -93,7 +107,7 @@ local function rewrite_anchor(anchor)
 
     local kind = classify_bare_link(decoded_href)
     if kind == "image" then
-        local label = decoded_href:match("([^/]+)$") or "image"
+        local label = url_filename(decoded_href) or "image"
         return '<span class="imgref" src="' .. xml_escape(decoded_href) .. '">[linked image: '
             .. xml_escape(htmltext.decode_entities(label)) .. ']</span>'
     elseif kind then
@@ -146,7 +160,7 @@ local function replace_image(img_tag)
     if is_smilie_src(src) then
         local code = attr_value(img_tag, "title")
         if code and code ~= "" then
-            return htmltext.decode_entities(code)
+            return xml_escape(htmltext.decode_entities(code))
         end
         return ""
     end
@@ -155,6 +169,26 @@ local function replace_image(img_tag)
         or (src:match("([^/]+)$") or "image")
     return '<span class="imgref" src="' .. xml_escape(htmltext.decode_entities(src))
         .. '">[image: ' .. xml_escape(htmltext.decode_entities(label)) .. ']</span>'
+end
+
+--- Spoiler spans keep their text, clearly marked. The close is matched by
+--- depth, because spoilers hold spans of their own (underlines, images); one
+--- that never closes hides the rest of the post rather than leaking it.
+local function rewrite_spoilers(html)
+    local out = {}
+    local position = 1
+    while true do
+        local open_start, open_end = html:find('<span class="bbc%-spoiler"[^>]*>', position)
+        if not open_start then break end
+        local close_start, close_end = htmltext.find_close(html, open_end + 1, "span")
+        out[#out + 1] = html:sub(position, open_start - 1)
+        out[#out + 1] = '<span class="spoiler">[spoiler] '
+        out[#out + 1] = html:sub(open_end + 1, (close_start or 0) - 1)
+        out[#out + 1] = " [/spoiler]</span>"
+        position = (close_end or #html) + 1
+    end
+    out[#out + 1] = html:sub(position)
+    return table.concat(out)
 end
 
 local function sanitize_body(raw_html)
@@ -177,21 +211,13 @@ local function sanitize_body(raw_html)
     -- Images become placeholders; smilies become their codes (spec: Rendering).
     html = html:gsub("<img[^>]*>", replace_image)
 
-    -- Spoiler spans keep their text, clearly marked and de-emphasized.
-    html = html:gsub('<span class="bbc%-spoiler"[^>]*>(.-)</span>',
-        '<span class="spoiler">[spoiler] %1 [/spoiler]</span>')
+    html = rewrite_spoilers(html)
 
     -- Close the void tags XHTML expects closed.
     html = html:gsub("<br>", "<br/>"):gsub("<br%s*/%s*>", "<br/>")
     html = html:gsub("<hr>", "<hr/>"):gsub("<hr%s*/%s*>", "<hr/>")
 
-    -- Escape every ampersand first, then recognize the entity forms that
-    -- just got escaped: named ones go numeric, already-numeric ones come
-    -- back as themselves. What remains escaped is exactly the bare &.
-    html = html:gsub("&", "&amp;")
-    html = html:gsub("&amp;(%a+);", entity_to_numeric)
-    html = html:gsub("&amp;#x(%x+);", "&#x%1;")
-    html = html:gsub("&amp;#(%d+);", "&#%1;")
+    html = html:gsub("&(#?%w*;?)", normalize_entity)
 
     return html
 end

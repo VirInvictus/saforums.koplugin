@@ -47,6 +47,7 @@ function indexparser.parse(json_text)
     for _, forum in ipairs(document.forums or {}) do
         local parsed = { id = normalize_id(forum.id), sub_forums = {} }
         parsed.title = htmltext.trim(htmltext.decode_entities(forum.title or ""))
+        parsed.title_short = forum.title_short
         parsed.has_threads = forum.has_threads == 1 or forum.has_threads == true
         for _, sub in ipairs(forum.sub_forums or {}) do
             parsed.sub_forums[#parsed.sub_forums + 1] = sub

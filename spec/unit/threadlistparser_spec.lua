@@ -62,6 +62,13 @@ describe("threadlistparser", function()
         assert.is_true(announcement.announcement)
     end)
 
+    it("reads a single vote", function()
+        local html = fixture("threadlist.html"):gsub("3 votes, 4%.0 average", "1 vote, 5.00 average")
+        local thread = threadlistparser.parse(html).threads[1]
+        assert.equals(1, thread.rating_votes)
+        assert.equals(5.0, thread.rating_average)
+    end)
+
     it("parses the rating numbers out of the img title", function()
         assert.equals(3, result.threads[1].rating_votes)
         assert.equals(4.0, result.threads[1].rating_average)

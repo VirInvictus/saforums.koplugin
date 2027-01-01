@@ -58,7 +58,7 @@ local function parse_row(row)
     local rating_img = row:select("td.rating img")[1]
     if rating_img then
         local title = htmltext.decode_entities(rating_img.attributes.title or "")
-        thread.rating_votes = tonumber(((title:match("(%d[%d,]*)%s*votes") or ""):gsub(",", "")))
+        thread.rating_votes = tonumber(((title:match("(%d[%d,]*)%s*votes?") or ""):gsub(",", "")))
         thread.rating_average = tonumber(title:match("(%d+%.%d+)"))
     end
 

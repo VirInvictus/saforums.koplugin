@@ -126,7 +126,7 @@ describe("epubbuilder", function()
 
         it("sends named entities numeric and escapes bare ampersands", function()
             local out = epubbuilder.sanitize_body("a&nbsp;b&amp;c & d&#233;")
-            assert.equals("a&#160;b&amp;amp;c &amp; d&#233;", out)
+            assert.equals("a&#160;b&amp;c &amp; d&#233;", out)
         end)
 
         it("keeps blockquotes and links intact", function()

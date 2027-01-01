@@ -2,7 +2,7 @@ require("spec.stubs")
 
 local postblocks = require("saforums.postblocks")
 
--- every para block opens with TextBoxWidget's PTF header marker
+-- every text block opens with TextBoxWidget's PTF header marker
 local function text_of(block)
     return block.text:sub(#postblocks.PTF_HEADER + 1)
 end
@@ -65,6 +65,19 @@ describe("postblocks", function()
             blocks[2].src)
     end)
 
+    it("resolves image sources the way a browser would", function()
+        local function src_of(src)
+            return postblocks.parse(
+                '<span class="imgref" src="' .. src .. '">[image: x]</span>')[1].src
+        end
+        assert.equals("https://cdn.fixture.invalid/i?a=1&b=2", src_of("https://cdn.fixture.invalid/i?a=1&amp;b=2"))
+        assert.equals("https://cdn.fixture.invalid/x.png", src_of("//cdn.fixture.invalid/x.png"))
+        assert.equals("https://forums.somethingawful.com/attachment.php?attachmentid=42&stc=1",
+            src_of("/attachment.php?attachmentid=42&amp;stc=1"))
+        assert.is_nil(src_of(""))
+        assert.is_nil(src_of("data:image/png;base64,AAAA"))
+    end)
+
     it("turns embed placeholders into embed blocks", function()
         local blocks = postblocks.parse(
             'word<span class="embedref">[tweet: @someone]</span>')
@@ -82,7 +95,7 @@ describe("postblocks", function()
         local blocks = postblocks.parse('before<span class="spoiler">[spoiler] shh [/spoiler]</span>after')
         assert.equals(3, #blocks)
         assert.equals("spoiler", blocks[2].type)
-        assert.equals("shh", blocks[2].text)
+        assert.equals("shh", text_of(blocks[2]))
         assert.equals("before", text_of(blocks[1]))
         assert.equals("after", text_of(blocks[3]))
     end)
@@ -91,7 +104,7 @@ describe("postblocks", function()
         local blocks = postblocks.parse('<span class="spoiler">barely marked</span>')
         assert.equals(1, #blocks)
         assert.equals("spoiler", blocks[1].type)
-        assert.equals("barely marked", blocks[1].text)
+        assert.equals("barely marked", text_of(blocks[1]))
     end)
 end)
 
@@ -132,9 +145,37 @@ describe("postblocks mentions", function()
     end)
 end)
 
+describe("postblocks bold runs", function()
+    local START, END = postblocks.BOLD_START, postblocks.BOLD_END
+
+    it("opens quotes and spoilers with the header their markers need", function()
+        for _, html in ipairs({
+            "<blockquote>see <b>this</b></blockquote>",
+            "<blockquote>see <b>this</b>",
+            '<span class="spoiler">[spoiler] see <b>this</b> [/spoiler]</span>',
+            '<span class="spoiler">[spoiler] see <b>this</b> [/spoiler]',
+        }) do
+            local block = postblocks.parse(html)[1]
+            assert.equals(postblocks.PTF_HEADER .. "see " .. START .. "this" .. END, block.text, html)
+        end
+    end)
+
+    it("keeps a mention inside a bold run from ending it", function()
+        local blocks = postblocks.parse("<b>hello Brandon world</b>", { username = "Brandon" })
+        assert.equals(START .. "hello Brandon world" .. END, text_of(blocks[1]))
+    end)
+
+    it("flattens nested bold tags", function()
+        assert.equals(START .. "a b c" .. END,
+            text_of(postblocks.parse("<b>a <strong>b</strong> c</b>")[1]))
+        assert.equals(START .. "a b" .. END .. " c " .. START .. "d" .. END,
+            text_of(postblocks.parse("<b>a <b>b</b></b> c <b>d</b>")[1]))
+    end)
+end)
+
 describe("postblocks collapsed_text", function()
-    -- A minimal stand-in for a laid-out TextBoxWidget: charlist plus the
-    -- wrapped-line list the real widget builds.
+    -- A minimal stand-in for a TextBoxWidget laid out without XText:
+    -- charlist plus the wrapped-line list the real widget builds.
     local function fake_tbox(text, line_ends)
         local chars = {}
         for i = 1, #text do
@@ -163,12 +204,36 @@ describe("postblocks collapsed_text", function()
         assert.equals(1, remaining)
     end)
 
-    it("balances a bold run cut by the truncation", function()
-        local marked = "xx " .. postblocks.BOLD_START .. "yy zz" .. postblocks.BOLD_END .. " tail"
-        -- lines end inside the bold run, after it, and after the tail
-        local prefix = postblocks.collapsed_text(
-            fake_tbox(marked, { 3, 11, #marked - 5, #marked }), 2)
-        assert.equals("xx " .. postblocks.BOLD_START .. "yy zz" .. postblocks.BOLD_END, prefix)
+    -- The default on a device: charlist is the XText userdata, which has no
+    -- numeric indices, and the markers have moved into a per-character mask.
+    local function xtext_tbox(text, line_ends, bold_from, bold_to)
+        local tbox = fake_tbox(text, line_ends)
+        tbox._xtext = { getText = function(_, from, to) return text:sub(from, to) end }
+        tbox.charlist = tbox._xtext
+        if bold_from then
+            tbox._ptf_char_is_bold = {}
+            for i = bold_from, bold_to do tbox._ptf_char_is_bold[i] = true end
+        end
+        return tbox
+    end
+
+    it("reads the prefix out of an XText layout", function()
+        local prefix, remaining = postblocks.collapsed_text(
+            xtext_tbox("aaa bbb ccc ddd", { 3, 7, 11, 15 }), 3)
+        assert.equals("aaa bbb ccc", prefix)
+        assert.equals(1, remaining)
+    end)
+
+    it("rebuilds bold runs from the mask, balanced where the cut lands", function()
+        local START, END = postblocks.BOLD_START, postblocks.BOLD_END
+        -- bold covers "bbb ccc", and the cut lands inside it
+        assert.equals(postblocks.PTF_HEADER .. "aaa " .. START .. "bbb" .. END,
+            (postblocks.collapsed_text(xtext_tbox("aaa bbb ccc", { 3, 7, 11 }, 5, 11), 2)))
+        -- and the same text through the plain charlist
+        local plain = fake_tbox("aaa bbb ccc", { 3, 7, 11 })
+        plain._ptf_char_is_bold = { [1] = true, [2] = true, [3] = true }
+        assert.equals(postblocks.PTF_HEADER .. START .. "aaa" .. END .. " bbb",
+            (postblocks.collapsed_text(plain, 2)))
     end)
 end)
 
@@ -218,5 +283,37 @@ describe("postblocks on raw site HTML", function()
             kinds[#kinds + 1] = block.type
         end
         assert.same({ "para", "spoiler", "image", "quote" }, kinds)
+    end)
+
+    local function parse_raw(raw)
+        return postblocks.parse(require("saforums.posthtml").sanitize_body(raw))
+    end
+
+    it("shows punctuation as the poster typed it", function()
+        assert.equals([[rock & roll "hi" <x> don't & café]],
+            text_of(parse_raw("rock &amp; roll &quot;hi&quot; &lt;x&gt; don&apos;t & caf&eacute;")[1]))
+        -- a poster writing about entities means the literal text
+        assert.equals("type &lt; for <", text_of(parse_raw("type &amp;lt; for &lt;")[1]))
+    end)
+
+    it("carries query strings through to the image source", function()
+        assert.equals("https://cdn.fixture.invalid/i?a=1&b=2",
+            parse_raw('<img src="https://cdn.fixture.invalid/i?a=1&amp;b=2" alt="pic">')[1].src)
+    end)
+
+    it("keeps everything inside a spoiler that holds its own spans", function()
+        local blocks = parse_raw('<span class="bbc-spoiler">first <span class="bbc-u">underline</span>'
+            .. ' still hidden</span> after')
+        assert.equals(2, #blocks)
+        assert.equals("spoiler", blocks[1].type)
+        assert.equals("first underline still hidden", text_of(blocks[1]))
+        assert.equals("after", text_of(blocks[2]))
+    end)
+
+    it("hides the rest of the post behind a spoiler that never closes", function()
+        local blocks = parse_raw('open <span class="bbc-spoiler">the <span class="bbc-u">butler</span> did it')
+        assert.equals(2, #blocks)
+        assert.equals("spoiler", blocks[2].type)
+        assert.equals("the butler did it", text_of(blocks[2]))
     end)
 end)

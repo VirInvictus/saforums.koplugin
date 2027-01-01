@@ -32,6 +32,11 @@ describe("indexparser", function()
         assert.equals("Fixtures & Test Data", result.forums[2].title)
     end)
 
+    it("keeps short titles at every depth", function()
+        assert.equals("General", result.flat[1].title_short)
+        assert.equals("Fixtures", result.flat[3].title_short)
+    end)
+
     it("flattens the tree with depths for menu rendering", function()
         assert.equals(3, #result.flat)
         assert.equals("General Discussion", result.flat[1].title)

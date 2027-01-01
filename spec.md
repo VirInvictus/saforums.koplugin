@@ -167,7 +167,7 @@ Thread list row (`tr.thread`):
 - Replies: `td.replies` text (excludes the original post). Page estimate is
   `replies / 40 + 1` (site perpage is pinned to 40 on every request).
 - Rating: `td.rating img[title]`, title text of the form "N votes, average
-  X.XX"; both numbers parse out of it.
+  X.XX" ("1 vote" when there is one); both numbers parse out of it.
 - Last post: `td.lastpost a.author` and `td.lastpost div.date`.
 - Sticky: `td.title` has class `title_sticky`; closed: row has class `closed`.
 - Bookmark star color: `td.star` classes `bm0` through `bm5`.
@@ -187,6 +187,9 @@ Thread page:
   (`/customtitles/`) or a post icon (`/posticons/`).
 - Date: `td.postdate` text, formats `MMM d, yyyy h:mm a` or 24-hour variant.
 - Seen marker: row contains `tr.seen1` or `tr.seen2`.
+- Row anchors: `#pti<N>`, the fragment `goto=newpost` redirects to, counts
+  posts on that page from 1. It is not `data-idx`, which counts through the
+  whole thread (`pti1` on page 17 is post 641).
 - Page identity: `body[data-thread]`, `body[data-forum]`; breadcrumbs give the thread
   title; closed state from the reply button image.
 
@@ -242,8 +245,11 @@ re-render.
   expands, tapping "less" collapses again. Spoiler blocks render as inverted
   (white-on-black) cards, masked until tapped; the tap toggles every spoiler
   in that post (per-spoiler hit-testing comes later). Image blocks carry the
-  image URL and open it in the image viewer when tapped; a dead fetch answers
-  with "[dead image: name]". Tweet, bluesky, video, and linked-image bare
+  image URL and open it in the image viewer when tapped; a dead fetch, or a
+  web page served in an image's place, answers with "[dead image: name]".
+  Viewed images are cached under a hash of their full URL and never fetched
+  twice. Image sources resolve as in a browser: entities decoded, `//host`
+  to https, relative paths against the site root. Tweet, bluesky, video, and linked-image bare
   links render as labeled placeholders in meta gray (smilies collapse to
   their typed codes). Occurrences of the logged-in username in bodies render
   bold, and quote headers citing the user carry a bold "(you)" tag; both are

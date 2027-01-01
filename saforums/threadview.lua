@@ -57,6 +57,7 @@ local ThreadView = InputContainer:extend{
     discarded = false,
     page = 1,
     total_pages = 1,
+    jump_index = nil, -- thread-wide number of the post to open at
     on_close = nil,       -- called on back
     on_page_action = nil, -- receives "prevpage", "nextpage", or ("jump", n)
     on_post_hold = nil,   -- receives the held post (action menu)
@@ -123,6 +124,20 @@ local function meta_label(text, face)
         text = text,
         face = face or small_face(),
         fgcolor = INK_META,
+    }
+end
+
+--- Placeholder line for an image or embed. Width-bounded like the header
+--- lines in post_card, because labels carry filenames and alt text of any
+--- length.
+local function block_label(text, width, bg)
+    return TextBoxWidget:new{
+        text = text,
+        face = small_face(),
+        fgcolor = INK_META,
+        bgcolor = bg,
+        width = width,
+        alignment = "center",
     }
 end
 
@@ -222,7 +237,7 @@ local function quote_block_widget(view, post_idx, block_idx, block, width, bg)
             dimen = Geom:new{ w = Screen:scaleBySize(2), h = widget_height(group, Screen:scaleBySize(30)) },
             background = RULE_QUOTE,
         },
-        VerticalSpan:new{ width = Screen:scaleBySize(8) },
+        HorizontalSpan:new{ width = Screen:scaleBySize(8) },
         group,
     }
 end
@@ -340,7 +355,7 @@ local function post_card(view, post_idx, post, inner_width, is_first)
         elseif block.type == "spoiler" then
             content[#content + 1] = spoiler_block_widget(view, post_idx, block, inner_width)
         elseif block.type == "image" then
-            local label = meta_label(block.label)
+            local label = block_label(block.label, inner_width, background)
             if block.src and view.on_image_tap then
                 content[#content + 1] = TapArea:new{
                     content = label,
@@ -350,7 +365,7 @@ local function post_card(view, post_idx, post, inner_width, is_first)
                 content[#content + 1] = label
             end
         elseif block.type == "embed" then
-            content[#content + 1] = meta_label(block.label)
+            content[#content + 1] = block_label(block.label, inner_width, background)
         else
             content[#content + 1] = TextBoxWidget:new{
                 text = block.text,
@@ -432,7 +447,10 @@ function ThreadView:build()
     }
     local bar_height = bar:getSize().h
 
-    local inner_width = screen_w - Screen:scaleBySize(16)
+    -- Always leave the scroll bar its room: cards as wide as the screen get
+    -- their right edge covered on any page that scrolls, and the overhang
+    -- turns on horizontal scrolling.
+    local inner_width = screen_w - Screen:scaleBySize(16) - ScrollableContainer:getScrollbarWidth()
     local thread_parts = {}
     local post_rects = {}
     local content_height = 0
@@ -464,6 +482,7 @@ function ThreadView:build()
             width = inner_width,
             alignment = "center",
         }
+        content_height = content_height + widget_height(thread_parts[#thread_parts], 0)
         thread_parts[#thread_parts + 1] = TextBoxWidget:new{
             text = _("The frog says: GET OUT."),
             face = small_face(),
@@ -472,6 +491,7 @@ function ThreadView:build()
             width = inner_width,
             alignment = "center",
         }
+        content_height = content_height + widget_height(thread_parts[#thread_parts], 0)
     end
 
     -- dimen needs the real x/y: the container hit-tests gestures against
@@ -525,6 +545,24 @@ function ThreadView:build()
     }
 end
 
+-- Scroll the content to y, clamped to what there is to scroll.
+function ThreadView:scroll_to(y)
+    if not self._scrollable or not self._scrollable.setScrolledOffset then return end
+    local max_offset = math.max(0, (self._content_height or 0) - (self._scroll_h or 0))
+    self._scrollable:setScrolledOffset(Geom:new{ x = 0, y = math.min(y, max_offset) })
+end
+
+-- Land on the first post numbered index or later.
+function ThreadView:scroll_to_index(index)
+    for _idx, rect in ipairs(self._post_rects) do
+        local post = self.posts[rect.post_idx]
+        if post.index and post.index >= index then
+            self:scroll_to(rect.top)
+            return
+        end
+    end
+end
+
 -- Rebuild with the widgets' state toggled (spoilers, quote collapse, seen
 -- tint) while keeping the reader's place: carry the old scroll offset onto
 -- the new container, clamped to the new content height.
@@ -534,10 +572,8 @@ function ThreadView:refresh_preserving_scroll()
         offset = self._scrollable:getScrolledOffset()
     end
     self[1] = self:build()
-    if offset and self._scrollable and self._scrollable.setScrolledOffset then
-        local max_offset = math.max(0, (self._content_height or 0) - (self._scroll_h or 0))
-        offset.y = math.min(offset.y or 0, max_offset)
-        self._scrollable:setScrolledOffset(offset)
+    if offset then
+        self:scroll_to(offset.y or 0)
     end
     UIManager:setDirty(self, "full")
 end
@@ -609,6 +645,10 @@ function ThreadView:init()
     end
 
     self[1] = self:build()
+    -- Only here: later rebuilds keep the reader's own place.
+    if self.jump_index then
+        self:scroll_to_index(self.jump_index)
+    end
 end
 
 -- E-ink panels only redraw regions that get an explicit refresh. A plain

@@ -50,10 +50,14 @@ preload("ui/network/manager", {
 preload("apps/reader/readerui", {
     showReader = function() end,
 })
-preload("libs/libkoreader-lfs", {
+local lfs_stub = {
     attributes = function() return nil end,
     mkdir = function() end,
-})
+}
+-- Forced: avatars_spec registers the real lfs first, and preloads outlive
+-- the file that made them.
+package.loaded["libs/libkoreader-lfs"] = nil
+package.preload["libs/libkoreader-lfs"] = function() return lfs_stub end
 local dispatcher_stub = { registerAction = function() end }
 preload("dispatcher", dispatcher_stub)
 -- The thread view widget chain (device-only modules).
@@ -80,7 +84,10 @@ preload("ui/widget/horizontalgroup", { new = function(_, items) items.getSize = 
 preload("ui/widget/horizontalspan", { new = function(_, o) return o end })
 preload("ui/widget/verticalspan", { new = function(_, o) return o end })
 preload("ui/widget/iconbutton", { new = function(_, o) return o end })
-preload("ui/widget/container/scrollablecontainer", { new = function(_, o) return o end })
+preload("ui/widget/container/scrollablecontainer", {
+    new = function(_, o) return o end,
+    getScrollbarWidth = function() return 18 end,
+})
 preload("ui/gesturerange", { new = function(_, o) return o end })
 preload("ui/widget/buttondialog", widget)
 preload("ui/widget/imageviewer", widget)
@@ -166,6 +173,8 @@ local ui = require("saforums.ui")
 -- assertions (the recording uimanager above all).
 local shared_stubs = {
     require("ui/uimanager"), require("device").input, widget, dispatcher_stub,
+    require("ui/widget/container/scrollablecontainer"), require("ui/widget/textboxwidget"),
+    require("datastorage"), lfs_stub, -- last: a trailing require() would add its second result
 }
 local originals = {}
 
@@ -485,6 +494,129 @@ describe("device UI (smoke)", function()
     end)
 end)
 
+describe("landing and layout", function()
+    -- Give the layout stubs real heights and a scroll offset: every text
+    -- box is 100 tall, and groups add up their children.
+    local function measured()
+        package.loaded["ui/widget/textboxwidget"].new = function(_, options)
+            options.getSize = function() return { h = 100 } end
+            return options
+        end
+        package.loaded["ui/widget/container/scrollablecontainer"].new = function(_, options)
+            local offset = { x = 0, y = 0 }
+            options.getScrolledOffset = function() return { x = offset.x, y = offset.y } end
+            options.setScrolledOffset = function(_, to) offset = to end
+            return options
+        end
+    end
+
+    local function posts(first, count)
+        local list = {}
+        for i = 1, count do
+            list[i] = { author_name = "p" .. i, index = first + i - 1, body_html = "x" }
+        end
+        return list
+    end
+
+    -- The stub groups are plain item lists, so their height is set here.
+    local function with_card_heights(run)
+        local group = package.loaded["ui/widget/verticalgroup"]
+        local original = group.new
+        group.new = function(_, items)
+            items.getSize = function() return { h = 1000 } end
+            return items
+        end
+        local ok, err = pcall(run)
+        group.new = original
+        if not ok then error(err, 0) end
+    end
+
+    it("opens at the post asked for, and later rebuilds keep the reader's place", function()
+        measured()
+        with_card_heights(function()
+            local view = simple_view(posts(41, 10), { jump_index = 44 })
+            assert.equals(view._post_rects[4].top, view._scrollable:getScrolledOffset().y)
+            assert.is_true(view._post_rects[4].top > 0)
+
+            view:scroll_to(view._post_rects[2].top + 7)
+            view:set_avatars({})
+            assert.equals(view._post_rects[2].top + 7, view._scrollable:getScrolledOffset().y)
+            view:toggle_spoilers(1)
+            assert.equals(view._post_rects[2].top + 7, view._scrollable:getScrolledOffset().y)
+        end)
+    end)
+
+    it("clamps a jump near the end to the last screenful", function()
+        measured()
+        with_card_heights(function()
+            local view = simple_view(posts(1, 5), { jump_index = 5, page = 2, total_pages = 2 })
+            -- the end marker counts as content
+            local marker = 24 + 100 + 100
+            assert.equals(5 * 1004 + marker, view._content_height)
+            assert.equals(view._content_height - view._scroll_h, view._scrollable:getScrolledOffset().y)
+        end)
+    end)
+
+    it("continuing a thread lands on the row the redirect names", function()
+        -- #pti<N> counts rows on the page; data-idx counts the whole thread.
+        local file = io.open("spec/fixtures/postspage.html", "r")
+        local html = file:read("*a"):gsub('data%-idx="(%d)"', 'data-idx="64%1"')
+        file:close()
+        package.loaded["luasettings"].__store["saforums_fetch_avatars"] = false
+        local instance = ui.new()
+        local shown
+        package.loaded["ui/uimanager"].show = function(_, w) if w.posts then shown = w end end
+        instance.session.get = function()
+            return { kind = "ok", code = 200, body = html, jump_index = 2 }
+        end
+        instance:open_thread({ id = "4231003" }, { mode = "continue" })
+        package.loaded["luasettings"].__store["saforums_fetch_avatars"] = nil
+        assert.equals(642, shown.jump_index)
+        assert.is_true(shown.posts[1].seen)
+        assert.is_false(shown.posts[2].seen)
+        assert.is_false(shown.posts[3].seen)
+    end)
+
+    it("spaces the quote bar with a horizontal span", function()
+        local spans = {}
+        local hspan = package.loaded["ui/widget/horizontalspan"]
+        local original = hspan.new
+        hspan.new = function(_, options) spans[options] = true return options end
+        local view = simple_view({ { author_name = "a", index = 1, body_html = "<blockquote>q</blockquote>" } })
+        hspan.new = original
+        local found
+        local function walk(node)
+            if type(node) ~= "table" then return end
+            if node[1] and node[1].dimen and node[1].dimen.w == 2 then found = node end
+            for _i, child in ipairs(node) do walk(child) end
+        end
+        walk(view[1])
+        assert.is_truthy(found, "no quote bar in the view")
+        assert.is_true(spans[found[2]])
+    end)
+
+    it("bounds image and embed labels and gives them the card's background", function()
+        local post = { author_name = "a", index = 1, seen = true, body_html =
+            '<span class="imgref" src="https://img.fixture.invalid/x.png">[image: x.png]</span>'
+            .. '<span class="embedref">[tweet: @someone]</span>' }
+        local view = simple_view({ post })
+        local checked = 0
+        local function walk(node)
+            if type(node) ~= "table" then return end
+            if node.text == "[image: x.png]" or node.text == "[tweet: @someone]" then
+                checked = checked + 1
+                assert.equals(1264 - 16 - 18, node.width) -- card padding, scroll bar
+                assert.is_not_nil(node.bgcolor)
+                assert.are_not.equal(package.loaded["ffi/blitbuffer"].COLOR_WHITE, node.bgcolor)
+            end
+            for _i, child in ipairs(node) do walk(child) end
+            walk(node.content)
+        end
+        walk(view[1])
+        assert.equals(2, checked)
+    end)
+end)
+
 describe("wave A: reading parity interactions", function()
     it("quote collapse shows the toggle and flips per quote", function()
         local postblocks = require("saforums.postblocks")
@@ -726,12 +858,93 @@ describe("wave A: post actions", function()
         shown_widget = nil
         instance:open_image("https://img.fixture.invalid/dead.png", "[image: dead.png]")
         assert.is_truthy(shown_widget and shown_widget.text
-            and shown_widget.text:find("[dead image: [image: dead.png]]", 1, true))
+            and shown_widget.text:find("[dead image: dead.png]", 1, true))
     end)
 
     it("image caching degrades gracefully when the disk refuses", function()
         local instance = ui.new()
         assert.is_nil(instance:cache_image("https://x.fixture.invalid/a.png", "bytes"))
+    end)
+
+    -- A disk of two levels: what mkdir made, and what io.open wrote.
+    local function with_disk(run)
+        local root = os.tmpname()
+        os.remove(root)
+        os.execute("mkdir '" .. root .. "'")
+        package.loaded["datastorage"].getFullDataDir = function() return root end
+        lfs_stub.mkdir = function(dir) return os.execute("mkdir '" .. dir .. "' 2>/dev/null") and true end
+        lfs_stub.attributes = function(path, what)
+            local file = io.open(path, "rb")
+            if not file then return nil end
+            local size = file:seek("end")
+            file:close()
+            if what == "size" then return size end
+            return "present"
+        end
+        run()
+        os.execute("rm -rf '" .. root .. "'")
+    end
+
+    it("caches the first image ever, and keeps look-alike URLs apart", function()
+        with_disk(function()
+            local instance = ui.new()
+            local base = "https://cdn.fixture.invalid/" .. ("x"):rep(100)
+            local one = instance:cache_image(base .. "/alpha.png", "ALPHA")
+            local two = instance:cache_image(base .. "/bravo.png", "BRAVO")
+            assert.is_string(one)
+            assert.are_not.equal(one, two)
+            local file = io.open(two, "rb")
+            assert.equals("BRAVO", file:read("*a"))
+            file:close()
+        end)
+    end)
+
+    it("names cached files so the viewer accepts them", function()
+        with_disk(function()
+            local instance = ui.new()
+            assert.matches("%.png$", instance:cache_image(
+                "https://forums.somethingawful.com/attachment.php?attachmentid=1", "x"))
+            assert.matches("%.gif$", instance:cache_image("https://img.fixture.invalid/a.GIF?x=1", "x"))
+        end)
+    end)
+
+    it("downloads an image once, on the image time budget", function()
+        with_disk(function()
+            local config = require("saforums.config")
+            local instance = ui.new()
+            local fetches, shown = {}, nil
+            package.loaded["ui/uimanager"].show = function(_, w) shown = w end
+            instance.session.get = function(_, url, opts)
+                fetches[#fetches + 1] = opts
+                return { kind = "ok", code = 200, body = "PNGDATA" }
+            end
+            instance:open_image("https://img.fixture.invalid/once.png", "[image: once.png]")
+            local path = shown.file
+            shown = nil
+            instance:open_image("https://img.fixture.invalid/once.png", "[image: once.png]")
+            assert.equals(path, shown.file)
+            assert.equals(1, #fetches)
+            assert.equals(config.image_block_timeout, fetches[1].block_timeout)
+            assert.equals(config.image_total_timeout, fetches[1].total_timeout)
+        end)
+    end)
+
+    it("treats a web page in place of an image as dead and never caches it", function()
+        with_disk(function()
+            local instance = ui.new()
+            local shown
+            package.loaded["ui/uimanager"].show = function(_, w) shown = w end
+            local fetches = 0
+            instance.session.get = function()
+                fetches = fetches + 1
+                return { kind = "ok", code = 200, body = "\n<!DOCTYPE html><html>removed</html>" }
+            end
+            for _i = 1, 2 do
+                instance:open_image("https://img.fixture.invalid/gone.png", "[linked image: gone.png]")
+                assert.equals("[dead image: gone.png]", shown.text)
+            end
+            assert.equals(2, fetches)
+        end)
     end)
 end)
 

@@ -1,5 +1,32 @@
 # patchnotes
 
+## v0.5.6 (2027-01-01): Show quotes, punctuation and images correctly
+
+Reading fixes: what the poster wrote is what you see.
+
+- Long quotes show their first three lines again. On a device they collapsed
+  to an empty box above "+N lines".
+- Bold text and your own name render bold inside quotes and spoilers instead
+  of leaving stray symbols, and your name inside bold text no longer ends the
+  bold early.
+- Ampersands, quotation marks, apostrophes and angle brackets show as
+  themselves. Posts used to display codes such as `&amp;` and `&quot;`.
+  Curly quotes and accented letters in thread titles decode too.
+- Continuing a thread opens at the first unread post. It used to open at the
+  top of the page, and past page one it marked every post as unread.
+- Text on long pages is no longer cut off at the right edge, and the page no
+  longer scrolls sideways.
+- Images with a query string, a site-relative address or an attachment
+  address open when tapped. Viewed images are kept and open instantly the
+  second time, and two images with similar long addresses no longer swap.
+- A spoiler that contains underlined text or an image stays hidden to its
+  end.
+- A link only becomes a video placeholder when it points to YouTube, not when
+  the address contains "youtu". Image links with a query string are
+  recognized.
+- Threads with a single vote show it, and the gap beside a quote's bar is
+  back.
+
 ## v0.5.5 (2027-01-01): Keep session cookies and cached avatars safe
 
 Hardening for the login session and the avatar cache, and a smaller

@@ -58,6 +58,30 @@ describe("posthtml sanitizer", function()
         assert.matches("%[linked image: pic%.png%]", html)
     end)
 
+    it("classifies bare links by host and path, not by substring", function()
+        local function bare(url)
+            return posthtml.sanitize_body('<a href="' .. url .. '">' .. url .. '</a>')
+        end
+        assert.falsy(bare("https://encyclopedia.fixture.invalid/wiki/youtuber"):find("embedref"))
+        assert.falsy(bare("https://notyoutube.com/watch"):find("embedref"))
+        assert.matches("%[video: youtube%]", bare("https://youtu.be/FIXTURE01"))
+        assert.matches("%[video: youtube%]", bare("https://m.youtube.com/watch?v=FIXTURE01"))
+
+        local image = bare("https://img.fixture.invalid/abc.jpg?name=large&amp;v=2")
+        assert.matches('src="https://img%.fixture%.invalid/abc%.jpg%?name=large&amp;v=2"', image)
+        assert.matches("%[linked image: abc%.jpg%]", image)
+    end)
+
+    it("leaves entities valid, escaping only bare ampersands", function()
+        assert.equals("a &amp; b &amp; &lt;c&gt; &quot;d&quot; &apos;e&apos; &#233; &#xe9; &#233; &amp;bogus;",
+            posthtml.sanitize_body("a & b &amp; &lt;c&gt; &quot;d&quot; &apos;e&apos; &#233; &#xe9; &eacute; &bogus;"))
+    end)
+
+    it("escapes a smilie code that looks like markup", function()
+        assert.equals("&gt;:(", posthtml.sanitize_body(
+            '<img src="https://fi.somethingawful.com/smilies/mad.gif" title="&gt;:(" alt="">'))
+    end)
+
     it("labels flash-era video embeds before the object strip eats them", function()
         local html = posthtml.sanitize_body(
             '<div class="bbcode_video"><object><param name="movie" value="https://vimeo.com/moogaloop.swf?clip_id=42"></object></div>')
