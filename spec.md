@@ -8,7 +8,8 @@ anything not stated here is not promised.
 `saforums.koplugin` reads the Something Awful Forums on an e-ink reader running KOReader.
 It is a lurker's client: log in with your own account, browse forums, watch unread counts,
 and read threads in a native full-screen post view composed from KOReader's own widgets.
-Composition (posting, replying, private messages) stays on other devices by design.
+It sends no posts today. Replying is planned under the Composition rules below and in
+`PARITY.md`; until it ships, posting happens on another device.
 
 Target device for v1 is Brandon's Kindle Oasis 3 (KOReader v2026.03), but nothing in the
 design is Kindle-specific. Any KOReader installation with network access is in scope.
@@ -68,9 +69,9 @@ duty is to never disturb that state except on purpose:
 - Fetching with `noseen=1` leaves the server-side state untouched. Every implicit fetch
   (rendering, prefetching, refreshing a list) uses `noseen=1`.
 - Explicit user actions may touch state, and a tap or menu choice is explicit:
-  opening a thread the account has seen continues at the first unseen post
-  (`goto=newpost`); opening a never-opened thread browses page 1 with `noseen=1`
-  (nothing is marked); "mark unread" POSTs `action=resetseen`; "mark read" from a
+  tapping a thread with unread posts, or any bookmark, continues at the first
+  unseen post (`goto=newpost`); tapping a fully read or never-opened thread on a
+  forum list browses page 1 with `noseen=1` (nothing is marked); "mark unread" POSTs `action=resetseen`; "mark read" from a
   list for a never-opened thread fetches `goto=lastpost` (no noseen); bookmark
   star changes POST `action=add` with `category_id`. Thread lists show, per
   thread: title, author, reply count, unread-post count, and a read/unread
@@ -116,8 +117,8 @@ The plugin acts as the user's own browser session, at human pace:
   background (stale-while-revalidate), replacing the list on screen unless the
   reader has opened something else since. An explicit refresh always bypasses the
   cache. Anything that changes read state, a bookmark or a star, including
-  continuing a thread and marking it read to a post, drops the cached lists. The cache persists with the plugin's settings, so freshness survives
-  restarts.
+  continuing a thread and marking it read to a post, drops the cached lists. The cache persists with the plugin's settings, so
+  freshness survives restarts.
 - Read-only through Phase 5: the plugin never issues a request that creates or
   modifies content. The only POSTs are login, `action=setseen`/`action=resetseen`,
   and bookmark add/remove. Phase 6 adds exactly one mutation surface, reply
@@ -197,16 +198,15 @@ Thread page:
 
 Reply form (Phase 6): the `newreply.php` form is parsed as data. Hidden inputs
 (form keys, thread id, destination parameters) are captured name-for-name and
-mirrored into the submission; the visible field set is the message body, the post
-icon choice, and the signature toggle. A quote request (the same URL with `postid`)
+mirrored into the submission; the visible field set is the message body and
+the signature toggle (a post icon exists only when starting a thread). A quote request (the same URL with `postid`)
 prefills the body with the site's own `[quote=...]` block, which the composer treats
 as text to preserve, never to re-parse. The submit response's redirect target yields
 the new post id, which is the success confirmation.
 - `goto=newpost` redirects to the correct page and drops the `perpage` parameter; the
   plugin re-injects `perpage=40` after every redirect.
 
-Encoding: pages are Windows-1252. All HTML is decoded to UTF-8 before parsing and before
-it enters an EPUB.
+Encoding: pages are Windows-1252. All HTML is decoded to UTF-8 before parsing.
 
 ## Rendering
 
@@ -224,8 +224,12 @@ re-render.
   HTML engine ignored floats, wrapped inline-blocks, and fell back to its own
   fonts - none of which the design could fight through. `postblocks` turns the
   sanitized HTML into layout blocks; bold runs render through TextBoxWidget's
-  PTF markers; the body renders in the user's UI font (the `cfont` face) at
-  dense sizes.
+  PTF markers.
+- Type: everything is set in the user's UI font (the `cfont` face). The body size
+  is the "Post font size" setting, 12 to 22 in KOReader's font size units,
+  default 14; author names are 2 larger, and titles, dates, quote headers and
+  placeholders 3 smaller. Lines wrap inside their card, and the card always
+  leaves room for the scroll bar, so nothing ever scrolls sideways.
 - Known v1 limitation of the native renderer: inline italics render as plain
   text (TextBoxWidget's only inline marker is bold); quotes nest flat; scroll
   position is not yet persisted across page changes.
@@ -235,11 +239,10 @@ re-render.
   with hairline `#ddd` rules, seen posts tinted light (the reference's blue
   `#e6eff8` flattened to its luminance) so bright means new-since-last-read,
   meta text at 30% black, quote bars `#999` with `#555` headers, avatar beside
-  an inline name-and-date block (username 1.1em bold with `[admin]`/`[mod]`/
-  `[PT]`/`[OP]` text badges parsed from the author class list, custom title,
-  date and post number at 0.8em in muted ink), and a centered, spaced
-  end-of-thread line carrying the frog. Body text renders dense (font size 14
-  scaled units, becoming a setting). Registration dates are hidden in the
+  a name-and-date block (bold username with `[admin]`/`[mod]`/`[PT]`/`[OP]` text
+  badges parsed from the author class list, then custom title, date and post
+  number in muted ink), and a centered, spaced end-of-thread line carrying the
+  frog. Registration dates are hidden in the
   forums whose tweaks hide them there (FYAD 26, 154, 196, BYOB 268); YOSPOS
   (219) keeps its regdate despite the folklore.
 - Long quotes (more than 3 lines, the reference client's
@@ -249,10 +252,10 @@ re-render.
   in that post (per-spoiler hit-testing comes later). Image blocks carry the
   image URL and open it in the image viewer when tapped; a dead fetch, or a
   web page served in an image's place, answers with "[dead image: name]".
-  Viewed images are cached under a hash of their full URL and never fetched
-  twice. Image sources resolve as in a browser: entities decoded, `//host`
-  to https, relative paths against the site root. Tweet, bluesky, video, and linked-image bare
-  links render as labeled placeholders in meta gray (smilies collapse to
+  Viewed images are cached under a hash of their full URL; past 64 MiB the
+  least recently viewed are deleted. Image sources resolve as in a browser:
+  entities decoded, `//host` to https, relative paths against the site root.
+  Tweet, bluesky, video, and linked-image bare links render as labeled placeholders in meta gray (smilies collapse to
   their typed codes). Occurrences of the logged-in username in bodies render
   bold, and quote headers citing the user carry a bold "(you)" tag; both are
   inert presentation. Holding a post opens its action menu (copy post URL,
@@ -262,11 +265,9 @@ re-render.
   re-tints the card list locally. The menu also offers the post's BBcode,
   fetched read-only from the site's own quote form. The page selector's
   label doubles as a jump-to-page input.
-- Post layout follows the Typography section: bordered post cards, avatar beside
-  the bold author, custom title and gray meta line, left-aligned text. Avatars
-  render from the on-device cache (one file per poster, reused forever); cache
+- Avatars render from the on-device cache (one file per poster, reused forever); cache
   misses fetch in the background through non-blocking sockets resumed between
-  event-loop ticks (saforums/asyncimage.lua - never a blocking receive on the
+  event-loop ticks (saforums/asyncimage.lua, never a blocking receive on the
   UI thread; one DNS resolution per host per session is the accepted residual,
   the same exposure the page fetch has). Background fetching is on by default;
   the plugin menu's toggle turns it off; these requests never carry cookies.
@@ -274,7 +275,12 @@ re-render.
   it reaches the cache through a temporary file and a rename.
 - Pages: multi-page threads navigate through a native page-selector bar at
   the bottom of the view (newer / page X of Y / older); page changes fetch
-  with `noseen=1`. The 3em frog line shows only on the last page.
+  with `noseen=1`. The new page replaces the old one once it has loaded, so
+  back always returns to the list and a failed fetch leaves the reader where
+  they were. The frog line shows only on the last page.
+- Logging in and fetching a list, thread, announcement, image or BBcode run
+  under a toast that is painted before the request starts and closed when it
+  returns.
 - Scroll position is not persisted across page changes or app restarts yet
   (known v1 limitation; the persistence helpers exist in `ui.lua` dormant).
   Browse fetches never mark anything read; `noseen=1` discipline is
@@ -286,47 +292,8 @@ re-render.
   action): the view lands on the first unseen post, seen posts render tinted,
   and the server marks the page read as the side effect the user asked for.
   Holding a bookmark offers mark-unread (`action=resetseen`).
-- The EPUB builder remains in the tree, fully tested but unwired: a future
-  "export thread as EPUB" action can revive it without new work.
-
-## Typography
-
-The generated EPUB is rendered by crengine on top of the user's own tuned reading
-setup (font, margins, line spacing, style tweaks). The cascade facts that shape every
-rule: our author CSS beats crengine's default stylesheet at normal specificity; any
-user style tweak declared `!important` beats anything we ship; the render DPI setting
-rescales `px`; a specific font named in CSS would override the user's deliberately
-chosen face. Therefore:
-
-- Units are `%`, `em`, and `urem` only. Never `px` (rescales under the DPI setting),
-  never `rem` (we set no root size; `urem` is "the user's chosen size" and is the
-  unit KOReader's own tweaks use).
-- No `font-family` declarations, ever, except the generic `monospace` for the YOSPOS
-  flavor. No `line-height` anywhere: line spacing belongs to the reader's setting.
-- `body { margin: 0; }` and nothing else at the root; page margins belong to the
-  reader. Horizontal rhythm is `em` spacing on inner blocks.
-- Hierarchy is expressed through size, weight, case, and gray ink only: meta text in
-  `#555`, rules and borders in `#888` (never a rule heavier than the type it
-  separates), matching KOReader's own menu divider gray. No background colors as
-  decoration; they render as gray slabs and die to the pure-black-and-white tweak.
-- Post headers use the two-tier pattern: a small italic label line (author name) over
-  a value line (date, post index), separated from the body by an em of space and a
-  `#888` hairline (`border-bottom`).
-- Blockquotes get the e-ink treatment: `border-left` 2px `#888`, `em` padding, no
-  background. Links keep the default navy; we never restyle link color.
-- Long fields (thread titles, usernames) are budgeted at build time and truncated
-  with a real ellipsis character; post chrome must never wrap awkwardly or overflow.
-- Prose carries `lang` attributes so hyphenation patterns apply; footnotes, if ever
-  rendered inline, will use the standard `type="footnote"` / `role="doc-footnote"`
-  hooks so the default in-page-footnote tweaks pick them up with zero extra CSS.
-- Known-dead crengine features are never used: counters, `::marker`, `:link`,
-  CSS variables, `text-shadow`, logical properties, positioning, multi-value
-  `text-decoration`. `::before` content is cosmetic only (one tweak hides all
-  pseudo-elements).
-- Two type themes ship: **Art-directed** (the default; everything above) and
-  **Reader's way** (near-empty CSS, pure semantic structure; newsdownloader's
-  `/* Empty */` philosophy). Both respect every rule on this list; they differ in
-  how much chrome they draw.
+- There is no EPUB or HTML output. Both earlier renderers were removed in
+  v0.6.0; `git show v0.5.7:saforums/epubbuilder.lua` has the last of them.
 
 ## Voice and humor
 

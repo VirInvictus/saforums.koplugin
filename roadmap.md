@@ -16,26 +16,14 @@ then the kodev emulator (the only test surface per AGENTS.md), then Brandon's
 own Kindle pass. Cited line numbers refer to the clone at its current HEAD
 and should be re-verified if the clone moves.
 
-## Current state (2026-10-24, late night)
+## Current state (2027-01-01)
 
-v0.5.3 passed Brandon's device review (App Store update; three on-device
-screenshots, background avatar fetching observed writing the cache while
-he read, no freeze). The pass's one finding - tapping an attachment
-image fails "invalid host 'nil'" because postblocks kept the relative
-img src verbatim - ships fixed as v0.5.4 (postblocks anchors relative
-image srcs to the site root; fixture-pinned). Before it: background
-avatar fetching (L7, default ON), the disk-only stopgap v0.5.2, and the
-Kindle e-ink full-screen refresh fix (322cf67). The public
-e-reader-thread post is drafted and waiting on Brandon. After that:
-Wave C (composition), Wave D (gated surfaces), and the loose ends below.
+An issue sweep is clearing the tracker; `patchnotes.md` has what each release
+from v0.5.5 on shipped. Next after it: the public e-reader-thread post
+(drafted, waiting on Brandon), Wave C (composition), Wave D (gated surfaces),
+and the loose ends below.
 
 ## Loose ends (small, active)
-
-### L1. Tick the mark-seen ledger box
-The Phase 2 box "explicit mark-seen-to-index control" shipped in Wave A as
-mark-read-to-here (`POST showthread.php action=setseen threadid index`,
-index = the post's own `data-idx`; see `saforums/ui.lua` `mark_read_to_here`).
-Tick it in the next paperwork commit.
 
 ### L2. Bookmark and star actions from inside the thread view
 Goal: the Wave A post menu (hold a post) gains "Bookmark thread" /
@@ -48,11 +36,10 @@ lands (star visible next list fetch). Tests: extend the post-menu smoke test.
 ### L3. Scroll-position persistence across page changes and restarts
 Goal: when the view reopens (same thread, same page), restore the previous
 scroll ratio. `SaforumsUI:get_position/save_position` already exist (dormant,
-settings-backed). Wire: `ui.open_thread` reads the saved ratio after the view
-builds and calls the scrollable's `setScrolledOffset` (clamped, the pattern
-`ThreadView:refresh_preserving_scroll` uses); save on `handleBack` and before
-page actions. Care: `ThreadView:build()` runs again on avatar refresh; only
-restore on first build. Done-when: leave a thread mid-scroll, reopen, land
+settings-backed). Wire: `open_thread` passes the saved ratio and
+`ThreadView:init` applies it through `scroll_to` (which clamps), beside the
+`jump_index` landing that continue mode uses and that must win; save in
+`ThreadView:discard`, which both back and page turns go through. Done-when: leave a thread mid-scroll, reopen, land
 within a screen of where you were. Spec: Rendering, last paragraph.
 
 ### L4. Stale-while-revalidate deep-compare
@@ -69,39 +56,6 @@ section of spec.md (deadpan, jokes only in permanent surfaces, error strings
 blame the right party). `dragon-agents:slop-reader`-shaped review of the
 gettext strings in `main.lua`, `saforums/ui.lua`, `saforums/threadview.lua`.
 Done-when: Brandon reads every string without wincing.
-
-### L6. v0.5.1 (DONE, 2026-10-24)
-Cut as the avatar pass + Kindle e-ink refresh fix batch (2358fd2, 322cf67).
-L1-L5 stay open for later releases.
-
-### L7. Background avatar fetching (the deep fix) (DONE, 2026-10-24)
-The v0.5.1 device pass froze the Oasis: every uncached avatar was a
-blocking TLS connection on the UI thread (fresh handshake per image, and
-DNS hangs are not bounded by the socket ceilings). v0.5.2 made the pass
-disk-only by default as the stopgap. v0.5.3 ships the end state:
-`saforums/asyncimage.lua` vendors KOReader's httpasync non-blocking
-primitives (upstream ships them only after the v2026.03 floor) with a
-tick-driven scheduler; the disk scan runs at the next tick, the misses
-fetch in the background (2 in flight, 15s deadlines, cancel on view
-close, truncation never caches), the swap preserves scroll and skips
-buried views, and the default is back ON with the menu toggle turning it
-off. Brandon verifies on the released zip through the App Store update
-path (his call: the release is the vehicle for the pass).
-
-## Dormant EPUB track (parked; moves only on a fresh decision)
-
-The EPUB builder (`saforums/epubbuilder.lua`, `threadhtml.lua`) is dormant
-but tested. The Phase 3/4 boxes below belong to that track and are parked
-with it; they were superseded by the native widget renderer (the three
-architecture verdicts recorded in Phase 3's history). Reviving any of them
-is a new decision, not backlog:
-
-- EPUB stylesheet to spec, two type themes behind one setting, build-time
-  truncation budgets, `lang` attributes + balanced-HTML sanitizer upgrade,
-  end-of-thread marker as an EPUB element, YOSPOS monospace flavor in EPUBs,
-  the typography exit review.
-- Refresh-in-place through `.tmp` + rename, skip-if-fresher last-post stamps,
-  refresh summary InfoMessage.
 
 ## Wave C: composition parity (the gate is open)
 
@@ -404,11 +358,10 @@ Goal: know what the account can do; fail loud.
 
 ## Distribution (Phase 5, remaining)
 
-- [x] v0.5.1 release (avatar pass, Kindle e-ink refresh fix; L1-L5 stay
-      open for later batches).
+- [x] v0.5.1 release (avatar pass, Kindle e-ink refresh fix).
 - [x] v0.5.2 release (avatar pass disk-only by default after the v0.5.1
-      device freeze; L7 open for the async end state).
-- [x] v0.5.3 release (L7 background avatar fetching, default back ON;
+      device freeze).
+- [x] v0.5.3 release (background avatar fetching, default back ON;
       verified by Brandon on the released zip via the App Store update
       path).
 - [x] v0.5.4 release (the device pass's one finding: attachment image
@@ -426,7 +379,7 @@ Goal: know what the account can do; fail loud.
 
 ## Deferred (not scheduled; do not start without a fresh decision)
 
-The dormant EPUB track's typography items (see the parked section). New
+New
 threads, polls, attachments (Wave C8). PM send/move/delete, folder
 management, ignore list, SAclopedia reader, archives time machine, inline
 custom-designed list widgets beyond KOReader's Menu, charts and
@@ -439,15 +392,20 @@ reading-stat tie-ins, LAN compose server.
   thread on e-ink, noseen discipline intact, three device bugs fixed and
   test-pinned.
 - Phase 2 (read state and bookmarks): met; the loop replaceable on the
-  Oasis. Loose ends carried above (L1, L2).
+  Oasis. Loose end carried above (L2).
 - Phase 3 (typography pass): met by the native renderer pivot (three
   architecture verdicts recorded in the history below) and Wave A's token
-  port; the EPUB-specific remainder is parked with the dormant track.
+  port. The EPUB and HTML renderers it replaced were removed in v0.6.0.
 - Phase 4 (reading ergonomics): partially met and absorbed: retention
   shipped; SWR list rendering shipped in Wave B (deep-compare remainder is
-  L4); the refresh-in-place items belonged to the EPUB route and are parked;
+  L4); the refresh-in-place items went with the EPUB route;
   scroll persistence is L3; settings surface and cookie-expiry warning move
   to the loose-ends backlog when composition lands.
+- Background avatar fetching: met in v0.5.3. The v0.5.1 device pass froze the
+  Oasis because every uncached avatar was a blocking TLS connection on the UI
+  thread; v0.5.2 made the pass disk-only as a stopgap. The end state is
+  `saforums/asyncimage.lua`: KOReader's non-blocking httpasync primitives,
+  vendored because upstream ships them only after the v2026.03 floor.
 - Phase 5 (distribution): the marketplace contract is met through v0.5.0;
   remaining boxes live in the Distribution section.
 - Phase 6 (composition Tier 1): superseded by Wave C above (same rules, more

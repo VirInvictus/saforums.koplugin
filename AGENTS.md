@@ -9,8 +9,8 @@ A KOReader plugin (Lua) that reads the Something Awful Forums on e-ink devices.
 Repo root is the plugin root: `main.lua` and `_meta.lua` install as
 `koreader/plugins/saforums.koplugin/`.
 
-- `spec.md` is the contract: endpoint table, HTML structure, Typography, Voice,
-  Rendering. Parser changes without a matching spec and fixture update are wrong.
+- `spec.md` is the contract: endpoint table, HTML structure, Rendering,
+  Voice. Parser changes without a matching spec and fixture update are wrong.
 - `PARITY.md` is the 1:1 Awful.app parity program (Brandon's directive). Wave A
   reading parity, Wave B lists/bookmarks, Wave C composition (gate open),
   Wave D gated surfaces. This supersedes the old deferred list.
@@ -21,55 +21,22 @@ Repo root is the plugin root: `main.lua` and `_meta.lua` install as
 
 ## Current state (updated 2027-01-01)
 
-An issue sweep is clearing the tracker in batches, v0.5.5 to v0.7.0;
-`patchnotes.md` is the record of what each one shipped. Before it:
-
-v0.5.4 released: the one finding from Brandon's v0.5.3 device pass
-(App Store update, three on-device screenshots, background avatar
-fetching observed live, no freeze) - postblocks now anchors
-site-relative image srcs (attachment.php?attachmentid=N) to the site
-root, so tapping an attachment image no longer fails "invalid host
-'nil'". Also tonight: v0.5.3 (L7 background avatar fetching,
-saforums/asyncimage.lua, default ON; lessons 11-12), v0.5.2 (the
-disk-only stopgap after v0.5.1 froze the Oasis), and the Kindle e-ink
-full-screen refresh fix (322cf67). 227 busted tests green. Next: the
-public e-reader-thread post, then Wave C (composition, draft-file
-workflow first) and Wave D (gated surfaces).
-
-**Wave A of PARITY.md is implemented on main** (reading parity): token
-retune to the reference's colors, quote collapse at 3 lines, spoiler cards
-with per-post tap-to-reveal, mark-read-to-here (setseen POST + live
-re-tint), hold-for-post-menu (copy URL / copy text / mark read), role
-badges ([admin]/[mod]/[PT]) with per-forum regdate suppression
-(26/154/196/268), mention + quoted-you markers, image blocks with
-tap-to-view + dead-image message, jump-to-page on the page label,
-tweet/bsky/video/linked-image placeholders, smilies as typed codes, and the
-centered end marker. 185 tests green. Device-verified in the kodev emulator
-on a live thread (spoiler toggle, badges, end marker, page label); quote
-collapse, hold menu, jump dialog, and the image viewer have unit coverage
-but no device pass yet.
-
-Three hardening bugs Wave A surfaced, all fixed: the native view never ran
-sanitize_body before postblocks (raw HTML meant `<br>` never split
-paragraphs, images vanished, spoilers stayed unmasked; the view and
-post_plain_text now sanitize first); TextBoxWidget fills its own buffer
-with a white bgcolor default, which painted over the spoiler card's black
-and the seen tint (every card text widget now carries the card's bgcolor);
-and session cookies rode on every request host (the cookie header is now
-scoped to *.somethingawful.com, sealing a leak to third-party image CDNs).
+Waves A and B of `PARITY.md` have shipped and passed Brandon's Kindle review
+at v0.5.3. An issue sweep is clearing the tracker in batches from v0.5.5 on;
+`patchnotes.md` is the record of each. After it: the public e-reader-thread
+post, then Wave C (composition, draft-file workflow first) and Wave D (gated
+surfaces).
 
 Interaction plumbing worth knowing: the ScrollableContainer ignores hold
 events (they belong to the post menu); ThreadView handles Hold itself by
 hit-testing card rects recorded at build time, and taps reach TapArea
 widgets (a local InputContainer subclass) inside the scrolled content
-because tap is the one gesture the scroll container does not claim. A
-throwaway `saforums-devview.koplugin` in the emulator checkout renders the
-view on synthetic fixture content without a session (delete whenever).
+because tap is the one gesture the scroll container does not claim.
 
-## Hard-won lessons (each cost a debugging round — do not re-learn)
+## Hard-won lessons (each cost a debugging round; do not re-learn)
 
 1. **Plugin main.lua must return a WidgetContainer:extend class.** PluginLoader
-   does `pcall(plugin.new, plugin, attr)` — a plain table fails with
+   does `pcall(plugin.new, plugin, attr)`; a plain table fails with
    "attempt to call a nil value" and the plugin silently vanishes from the menu.
    Dispatcher actions go in `onDispatcherRegisterActions()`, menu registration
    in `init()` via `self.ui.menu:registerToMainMenu(self)`.
@@ -77,7 +44,7 @@ view on synthetic fixture content without a session (delete whenever).
 2. **ScrollableContainer requires `show_parent = self`.** Without it,
    `_scrollBy` calls `UIManager:setDirty(nil, ...)` which flags NO widget for
    repaint. The internal offset advances, repaints are enqueued, but
-   `paintTo` never runs — the screen shows the same frame forever. Also set
+   `paintTo` never runs: the screen shows the same frame forever. Also set
    `self.cropping_widget = scrollable` on the outer widget so UIManager
    confines inner subwidget self-repaints to the scroll area.
 
@@ -91,8 +58,8 @@ view on synthetic fixture content without a session (delete whenever).
    error, no scroll, no crash. Only set request.source when a body exists.
 
 5. **KOReader's Archiver `Writer:close()` returns nothing.** Check `.err`
-   after close, not the return value. The EPUB was building correctly and
-   being thrown away by a `if not epub:close()` check.
+   after close, not the return value. (Found while writing EPUBs, a renderer
+   removed in v0.6.0.)
 
 6. **DataStorage:getDataDir() returns relative `"."` on the Kindle.** Use
    `getFullDataDir()` for absolute paths.
@@ -106,7 +73,7 @@ view on synthetic fixture content without a session (delete whenever).
    (mupdf renders tables solidly).
 
 9. **The gettext `_` shadow trap** (see item 3) also applies to threadview.lua,
-   which has gettext in scope. The source-hygiene spec enforces this — add
+   which has gettext in scope. The source-hygiene spec enforces this; add
    new gettext-scoped files to its file list.
 
 10. **The uimanager stub race between spec files.** busted loads spec files
@@ -142,6 +109,32 @@ view on synthetic fixture content without a session (delete whenever).
     is DNS, once per host per process - the page fetch has always had the
     same exposure. Any new network feature must go through the async
     fetcher or justify itself.
+
+13. **TextBoxWidget's `charlist` is not a table on a device.** With XText on,
+    the default, it is the XText userdata and indexing it yields nil. Read
+    text with `tbox._xtext:getText(from, to)`. A test double must be shaped
+    the same way, or it hides the bug (blank collapsed quotes until v0.5.6).
+
+14. **Bold markers need PTF_HEADER.** TextBoxWidget reads `BOLD_START` and
+    `BOLD_END` only in text that opens with the header, prints them as junk
+    glyphs otherwise, and keeps a flag rather than a depth, so runs must not
+    nest. It also fills its own buffer with `bgcolor`, white by default: pass
+    the card's background or it paints over it.
+
+15. **KOReader paints between event-loop turns.** `runWhenOnline` calls back
+    at once when already online, so a toast shown before a blocking fetch is
+    not on screen until the fetch is over. `SaforumsUI:fetch` forces the
+    repaint; use it when a request needs a toast.
+
+16. **A ScrollableContainer's bar takes three bar widths of its content.**
+    Content as wide as the container loses its right edge and turns on
+    horizontal scrolling. Subtract `getScrollbarWidth()` when laying out.
+
+17. **`#pti<N>` counts posts on the page; `data-idx` counts the thread.**
+    Comparing them works on page 1 and breaks everywhere else.
+
+18. **The release zip is `git archive`.** Anything a reader's device does not
+    need takes an `export-ignore` line in `.gitattributes`.
 
 ## Hard rules specific to this repo
 
@@ -208,35 +201,41 @@ view on synthetic fixture content without a session (delete whenever).
 
 ## Architecture
 
-- `main.lua` — plugin entry (WidgetContainer:extend class; registration in
-  init, menu in addToMainMenu, sorting_hint "tools", position via
+- `main.lua`: plugin entry (WidgetContainer:extend class; registration in
+  init, menu and settings in addToMainMenu, sorting_hint "tools", position via
   `inject_saforums_into_tools_menu`)
-- `saforums/config.lua` — site constants, version
-- `saforums/cp1252.lua` — Windows-1252 codec
-- `saforums/json.lua` — JSON decoder (pure Lua 5.1)
-- `saforums/cookiejar.lua` — comma-safe Set-Cookie jar
-- `saforums/session.lua` — HTTP session (login, redirects, cookies,
-  Cloudflare detection, injectable transport)
-- `saforums/threadlistparser.lua` — forumdisplay/bookmarkthreads parser
-- `saforums/postspageparser.lua` — showthread parser (posts, sidebar,
-  pagination, jump targets)
-- `saforums/indexparser.lua` — index.php?json=1 parser
-- `saforums/htmltext.lua` — entity decode, trim, class helpers
-- `saforums/posthtml.lua` — shared sanitizer (bold/italic/quote/spoiler/
-  image stripping to placeholders)
-- `saforums/postblocks.lua` — sanitized HTML → layout blocks (para/quote/
-  image) with PTF bold markers
-- `saforums/threadview.lua` — the native full-screen post view (FrameContainer
+- `saforums/ui.lua`: every flow behind the menu (login, forum index, thread
+  lists, opening threads, post actions, image viewing)
+- `saforums/threadview.lua`: the native full-screen post view (FrameContainer
   cards, ScrollableContainer, ImageWidget avatars, TextWidget header stack)
-- `saforums/avatars.lua`: avatar cache (one fetch per poster, raw bytes)
+
+Site and parsing (pure, no widgets):
+
+- `saforums/config.lua`: site constants, limits, version
+- `saforums/session.lua`: HTTP session (login, redirects, cookies,
+  Cloudflare detection, injectable transport)
+- `saforums/cookiejar.lua`: comma-safe Set-Cookie jar
+- `saforums/cp1252.lua`: Windows-1252 codec
+- `saforums/json.lua`: JSON decoder (pure Lua 5.1)
+- `saforums/indexparser.lua`: index.php?json=1 parser
+- `saforums/threadlistparser.lua`: forumdisplay/bookmarkthreads parser
+- `saforums/postspageparser.lua`: showthread parser (posts, sidebar,
+  pagination)
+- `saforums/htmltext.lua`: entity decode, trim, class and tag-matching helpers
+- `saforums/posthtml.lua`: post body sanitizer (spoilers, images, embeds and
+  smilies to marked spans)
+- `saforums/postblocks.lua`: sanitized HTML to layout blocks (para, quote,
+  spoiler, image, embed) with PTF bold markers
+
+Caches:
+
+- `saforums/listcache.lua`: thread lists and the index, with freshness times
 - `saforums/diskcache.lua`: atomic writes and the non-empty check behind the
   binary caches
-- `saforums/retention.lua` — LRU shelf cap (default 100, enforced at start)
-- `saforums/epubbuilder.lua` — DORMANT (EPUB rendering path, kept tested)
-- `saforums/threadhtml.lua` — DORMANT (HTML renderer for the EPUB path)
-
-Dormant modules are tested and committed but not called from the active
-code path. They exist so the feature can be revived without a rewrite.
+- `saforums/avatars.lua`: avatar cache (one fetch per poster, raw bytes)
+- `saforums/asyncimage.lua`: non-blocking background fetcher for avatars
+- `saforums/retention.lua`: size cap on the viewed-image cache, least recently
+  viewed out first
 
 ## Version
 
@@ -260,10 +259,9 @@ heading and uses the entry as its notes; verify the zip asset landed. Version ca
 
 ## References
 
-- `PARITY.md` — the 1:1 Awful.app program (Wave A-D)
-- `spec.md` — the full contract (endpoints, HTML, Typography, Voice,
-  Rendering, Semantics)
-- `~/.gitrepos/Awful.app` — read-only reference clone (scraping facts,
+- `PARITY.md`: the 1:1 Awful.app program (Wave A-D)
+- `spec.md`: the full contract (semantics, endpoints, HTML, rendering, voice)
+- `~/.gitrepos/Awful.app`: read-only reference clone (scraping facts,
   design tokens, voice register; unlicensed upstream: facts only)
-- `~/.gitrepos/koreader` — read-only reference clone (API truth)
-- `.repos/` — community plugin shelf (read-only, git-ignored)
+- `~/.gitrepos/koreader`: read-only reference clone (API truth)
+- `.repos/`: community plugin shelf (read-only, git-ignored)

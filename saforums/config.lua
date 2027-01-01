@@ -6,7 +6,7 @@ spec.md; change both together.
 local config = {
     base_url = "https://forums.somethingawful.com",
     perpage = 40,
-    version = "0.5.7",
+    version = "0.6.0",
 
     -- Cookie names the session hangs on (spec: Semantics > Session).
     session_user_cookie = "bbuserid",
@@ -37,6 +37,14 @@ local config = {
     -- a slow image host must not stall the reading view for long.
     image_block_timeout = 5,
     image_total_timeout = 15,
+
+    -- Viewed images kept on the device; the least recently viewed go first.
+    image_cache_max_bytes = 64 * 1024 * 1024,
+
+    -- Post body text, in KOReader's font size units.
+    font_size_default = 14,
+    font_size_min = 12,
+    font_size_max = 22,
 
     -- List cache TTLs (spec: Semantics > Politeness), seconds: forum lists
     -- 15 min, bookmarks 10 min, forums index 6 h, announcement bodies 20 h.

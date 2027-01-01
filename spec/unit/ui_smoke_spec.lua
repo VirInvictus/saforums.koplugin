@@ -30,7 +30,7 @@ preload("luasettings", (function()
     -- old void stub (a list cache one test saves must not leak into the
     -- next test's ui.new()), while the toggle round-trip stays observable.
     local store = {}
-    local persistent_keys = { saforums_fetch_avatars = true }
+    local persistent_keys = { saforums_fetch_avatars = true, saforums_font_size = true }
     return {
         __store = store,
         open = function()
@@ -47,12 +47,10 @@ end)())
 preload("ui/network/manager", {
     runWhenOnline = function(_, callback) callback() end,
 })
-preload("apps/reader/readerui", {
-    showReader = function() end,
-})
 local lfs_stub = {
     attributes = function() return nil end,
     mkdir = function() end,
+    touch = function() return true end,
 }
 -- Forced: avatars_spec registers the real lfs first, and preloads outlive
 -- the file that made them.
@@ -91,10 +89,6 @@ preload("ui/widget/container/scrollablecontainer", {
 preload("ui/gesturerange", { new = function(_, o) return o end })
 preload("ui/widget/buttondialog", widget)
 preload("ui/widget/imageviewer", widget)
-preload("ui/trapper", {
-    wrap = function(_, fn) fn() end,
-    info = function() return true end,
-})
 preload("ui/widget/container/inputcontainer", {
     extend = function(_, members)
         local cls = {}
@@ -119,27 +113,8 @@ preload("ui/widget/titlebar", {
         return options
     end,
 })
-preload("ui/size", {
-    padding = { large = 10, default = 5 },
-    line = { medium = 1 },
-})
-preload("ui/widget/buttontable", {
-    new = function(_, options)
-        options.getSize = function() return { h = 40 } end
-        return options
-    end,
-})
 preload("ui/widget/container/centercontainer", {
     new = function(_, options) return options end,
-})
-preload("ui/widget/scrollhtmlwidget", {
-    new = function(_, options)
-        options.getCurrentRatio = function() return 0 end
-        options.onScrollDown = function() end
-        options.onScrollUp = function() end
-        options.scrollToRatio = function() end
-        return options
-    end,
 })
 -- Mirrors the real WidgetContainer class system closely enough to catch the
 -- failure class that cost us a device round-trip: PluginLoader does
@@ -424,6 +399,33 @@ describe("device UI (smoke)", function()
         toggle.callback()
         assert.is_true(toggle.checked_func())
         luasettings.__store["saforums_fetch_avatars"] = nil
+    end)
+
+    it("the font size menu entry shows, changes and persists the size", function()
+        local store = package.loaded["luasettings"].__store
+        local plugin = require("main")
+        local instance = plugin:new{ ui = { menu = { registerToMainMenu = function() end } } }
+        local menu = {}
+        instance:addToMainMenu(menu)
+        local entry
+        for _i, item in ipairs(menu.saforums.sub_item_table) do
+            if item.text_func then entry = item end
+        end
+        assert.equals("Post font size: 14", entry.text_func())
+
+        local spin, updated
+        package.preload["ui/widget/spinwidget"] = function()
+            return { new = function(_, options) spin = options return options end }
+        end
+        entry.callback({ updateItems = function() updated = true end })
+        package.preload["ui/widget/spinwidget"] = nil
+        package.loaded["ui/widget/spinwidget"] = nil
+        assert.same({ 14, 12, 22 }, { spin.value, spin.value_min, spin.value_max })
+        spin.callback({ value = 18 })
+        assert.is_true(updated)
+        assert.equals(18, store["saforums_font_size"])
+        assert.equals("Post font size: 18", entry.text_func())
+        store["saforums_font_size"] = nil
     end)
 
     it("default on: misses go to the background fetcher, never the session", function()
@@ -921,8 +923,11 @@ describe("wave A: post actions", function()
             instance:open_image("https://img.fixture.invalid/once.png", "[image: once.png]")
             local path = shown.file
             shown = nil
+            local touched
+            lfs_stub.touch = function(file) touched = file end
             instance:open_image("https://img.fixture.invalid/once.png", "[image: once.png]")
             assert.equals(path, shown.file)
+            assert.equals(path, touched) -- retention goes by last view
             assert.equals(1, #fetches)
             assert.equals(config.image_block_timeout, fetches[1].block_timeout)
             assert.equals(config.image_total_timeout, fetches[1].total_timeout)
@@ -1212,6 +1217,108 @@ describe("browsing state", function()
         assert.is_nil(log.closed[menu])
     end)
 
+    -- Each flow, and what it has to fetch.
+    local fetching_flows = {
+        ["Fetching threads…"] = function(instance) instance:show_bookmarks(1) end,
+        ["Fetching announcement…"] = function(instance) instance:open_announcement("46", { title = "a" }) end,
+        ["Fetching thread…"] = function(instance) instance:open_thread({ id = "1" }, {}) end,
+        ["Fetching BBcode…"] = function(instance) instance:copy_post_bbcode({}, { id = "1" }) end,
+        ["Fetching image…"] = function(instance) instance:open_image("https://img.fixture.invalid/a.png") end,
+    }
+
+    it("loading toasts are painted before the fetch and gone right after it", function()
+        for text, run in pairs(fetching_flows) do
+            for _i, kind in ipairs({ "ok", "http_error" }) do
+                local instance = recorded("")
+                local events = {}
+                local uimanager = package.loaded["ui/uimanager"]
+                uimanager.show = function(_, w)
+                    if w.text == text then
+                        assert.is_nil(w.timeout)
+                        events[#events + 1] = "show"
+                    else
+                        events[#events + 1] = "result"
+                    end
+                end
+                uimanager.forceRePaint = function() events[#events + 1] = "paint" end
+                uimanager.close = function(_, w)
+                    if w and w.text == text then events[#events + 1] = "close" end
+                end
+                instance.session.get = function()
+                    events[#events + 1] = "fetch"
+                    return { kind = kind, code = 500, body = "" }
+                end
+                run(instance)
+                assert.same({ "show", "paint", "fetch", "close", "result" }, events, text .. " " .. kind)
+            end
+        end
+    end)
+
+    it("clears the session only once confirmed", function()
+        local instance = recorded("")
+        local cleared, confirm = false, nil
+        instance.session.jar.clear_session = function() cleared = true end
+        package.loaded["ui/uimanager"].show = function(_, w) if w.ok_callback then confirm = w end end
+        instance:clear_session()
+        assert.is_false(cleared)
+        confirm.ok_callback()
+        assert.is_true(cleared)
+    end)
+
+    it("a page turn replaces the view; a failed one leaves it alone", function()
+        package.loaded["luasettings"].__store["saforums_fetch_avatars"] = false
+        local instance, log = recorded(page("postspage.html"))
+        local views = {}
+        package.loaded["ui/uimanager"].show = function(_, w) if w.posts then views[#views + 1] = w end end
+        instance:open_thread({ id = "1" }, { page = 1 })
+        views[1].on_page_action("nextpage")
+        assert.equals(2, #views)
+        assert.is_true(views[1].discarded) -- this is what stops its avatar fetches
+        assert.is_true(log.closed[views[1]])
+        assert.is_false(views[2].discarded)
+
+        instance.session.get = function() return { kind = "transport_error", error = "offline" } end
+        views[2].on_page_action("jump", 5)
+        assert.equals(2, #views)
+        assert.is_false(views[2].discarded)
+        assert.is_nil(log.closed[views[2]])
+
+        instance.session.get = function() return { kind = "ok", body = "<p>no posts</p>" } end
+        views[2].on_page_action("jump", 5)
+        assert.is_false(views[2].discarded)
+        package.loaded["luasettings"].__store["saforums_fetch_avatars"] = nil
+    end)
+
+    it("post text follows the font size setting", function()
+        local store = package.loaded["luasettings"].__store
+        store["saforums_fetch_avatars"] = false
+        local function sizes_at(setting)
+            store["saforums_font_size"] = setting
+            local instance = recorded(page("postspage.html"))
+            local view
+            package.loaded["ui/uimanager"].show = function(_, w) if w.posts then view = w end end
+            instance:open_thread({ id = "1" }, {})
+            local found = {}
+            local function walk(node)
+                if type(node) ~= "table" then return end
+                if node.text and node.face then found[node.text] = node.face.size end
+                for _i, child in ipairs(node) do walk(child) end
+                walk(node.content)
+            end
+            walk(view[1])
+            local body
+            for text, size in pairs(found) do
+                if text:find("The newest reply", 1, true) then body = size end
+            end
+            return { body, found["joined Jan 9, 2020"], found["Poster Five  [OP]"] }
+        end
+        assert.same({ 14, 11, 16 }, sizes_at(nil))
+        assert.same({ 20, 17, 22 }, sizes_at(20))
+        assert.same({ 22, 19, 24 }, sizes_at(99)) -- a hand-edited file stays usable
+        store["saforums_font_size"] = nil
+        store["saforums_fetch_avatars"] = nil
+    end)
+
     it("opening an announcement cancels a pending list swap", function()
         local instance = recorded('<table><tr><td class="postbody">words</td></tr></table>')
         instance._list_token = {}
@@ -1271,8 +1378,10 @@ describe("wave B: back-stack", function()
             menu_options = options
             return options
         end
-        local closed_count = 0
-        package.loaded["ui/uimanager"].close = function() closed_count = closed_count + 1 end
+        local closed_count, list_menu = 0, nil
+        package.loaded["ui/uimanager"].close = function(_, w)
+            if w == list_menu then closed_count = closed_count + 1 end -- not the toast
+        end
         local opened
         instance.open_thread = function(self, _thread, opts) opened = opts end
         local parsed = {
@@ -1282,13 +1391,14 @@ describe("wave B: back-stack", function()
         }
 
         instance:render_list_page(parsed, 1, "T", "forum", "46", "url")
+        list_menu = menu_options
         local thread_item = menu_options.item_table[2]
         assert.is_truthy(thread_item.keep_menu)
-        menu_options.onMenuSelect(menu_options, thread_item)
+        list_menu.onMenuSelect(list_menu, thread_item)
         assert.equals("continue", opened.mode)
         assert.equals(0, closed_count) -- the list stays beneath the thread
 
-        menu_options.onMenuSelect(menu_options, menu_options.item_table[1]) -- Refresh
+        list_menu.onMenuSelect(list_menu, list_menu.item_table[1]) -- Refresh
         assert.equals(1, closed_count)
     end)
 end)

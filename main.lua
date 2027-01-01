@@ -1,9 +1,8 @@
 --[[
-SA Forums for KOReader: read forums.somethingawful.com as EPUBs.
+SA Forums for KOReader: read forums.somethingawful.com on an e-reader.
 
-Phase 1 flow (see roadmap.md): login or import cookies, browse the forum
-index, pick a thread, read the fetched page in the normal reader. Every
-thread fetch is noseen=1; nothing is ever marked read as a side effect.
+This file is the plugin's entry in the Tools menu and its settings; every
+flow behind the menu lives in saforums/ui.lua.
 
 Plugin shape note: KOReader's PluginLoader instantiates plugins as
 WidgetContainer classes (pcall(plugin.new, ...)), so this file must return
@@ -19,10 +18,10 @@ local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local _ = require("gettext")
 
+local config = require("saforums.config")
 local ui = require("saforums.ui")
 
--- The plugin's settings file (the same store saforums/ui.lua reads): the
--- menu below toggles a key the avatar pass consults on every thread open.
+-- The plugin's settings file (the same store saforums/ui.lua reads).
 local function saforums_settings()
     return LuaSettings:open(
         ("%s/%s"):format(DataStorage:getSettingsDir(), "saforums_settings.lua"))
@@ -81,7 +80,6 @@ end
 function Saforums:init()
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)
-    pcall(ui.enforce_retention)
 end
 
 function Saforums:onOpenSaforums()
@@ -107,6 +105,26 @@ end
 
 function Saforums:onClearSession()
     ui.new():clear_session()
+end
+
+function Saforums:onSetFontSize(touchmenu_instance)
+    local SpinWidget = require("ui/widget/spinwidget")
+    local settings = saforums_settings()
+    UIManager:show(SpinWidget:new{
+        title_text = _("Post font size"),
+        info_text = _("Names and dates scale with it. Applies to the next page you open."),
+        value = ui.font_size(settings),
+        value_min = config.font_size_min,
+        value_max = config.font_size_max,
+        default_value = config.font_size_default,
+        callback = function(spin)
+            settings:saveSetting("saforums_font_size", spin.value)
+            settings:flush()
+            if touchmenu_instance then
+                touchmenu_instance:updateItems()
+            end
+        end,
+    })
 end
 
 function Saforums:addToMainMenu(menu_items)
@@ -136,6 +154,15 @@ function Saforums:addToMainMenu(menu_items)
             {
                 text = _("Clear session"),
                 callback = function() self:onClearSession() end,
+            },
+            {
+                text_func = function()
+                    return _("Post font size: ") .. ui.font_size(saforums_settings())
+                end,
+                keep_menu_open = true,
+                callback = function(touchmenu_instance)
+                    self:onSetFontSize(touchmenu_instance)
+                end,
             },
             {
                 text = _("Fetch avatars over the network"),

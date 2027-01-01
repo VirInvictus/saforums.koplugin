@@ -1,37 +1,16 @@
 --[[
-Shared post-HTML pipeline: the sanitizer that turns the site's raw td.postbody
-HTML into safe XHTML-ish markup, and the XML escaper for metadata. Used by the
-EPUB builder (dormant) and the in-app thread view (the live reading surface).
+The sanitizer between the site's raw td.postbody HTML and postblocks.
 
-The sanitizer's output is the plugin's own intermediate format: images become
-imgref spans carrying their source URL (the view's tap-to-view needs it),
-embeddable media become embedref spans, smilies collapse to their typed codes,
-and spoilers keep their marked span form (the EPUB path styles it).
+Its output is the plugin's own intermediate format: images become imgref
+spans carrying their source URL (the view's tap-to-view needs it), embeddable
+media become embedref spans, smilies collapse to their typed codes, and
+spoilers become marked spans. Entities stay encoded; postblocks decodes them
+once, after the tags are gone.
 --]]
 
 local htmltext = require("saforums.htmltext")
 
 local posthtml = {}
-
--- What each named entity becomes in the sanitizer's output: XML's own five
--- stay as they are, the rest go numeric, because strict XML knows no others.
-local entity_forms = {
-    amp = "&amp;", lt = "&lt;", gt = "&gt;", quot = "&quot;", apos = "&apos;",
-}
-for name, codepoint in pairs(htmltext.entity_codepoints) do
-    entity_forms[name] = ("&#%d;"):format(codepoint)
-end
-
---- Normalize one "&..." candidate: a real entity keeps its meaning, and
---- anything else is a bare ampersand. One pass over the text, so output is
---- never read back as input and nothing gets escaped twice.
-local function normalize_entity(body)
-    if body:match("^#%d+;$") or body:match("^#x%x+;$") then
-        return "&" .. body
-    end
-    local name = body:match("^(%a+);$")
-    return name and entity_forms[name] or ("&amp;" .. body)
-end
 
 local function xml_escape(s)
     return (s:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
@@ -217,7 +196,6 @@ local function sanitize_body(raw_html)
     html = html:gsub("<br>", "<br/>"):gsub("<br%s*/%s*>", "<br/>")
     html = html:gsub("<hr>", "<hr/>"):gsub("<hr%s*/%s*>", "<hr/>")
 
-    html = html:gsub("&(#?%w*;?)", normalize_entity)
 
     return html
 end

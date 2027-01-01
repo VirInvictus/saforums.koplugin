@@ -57,6 +57,7 @@ local ThreadView = InputContainer:extend{
     discarded = false,
     page = 1,
     total_pages = 1,
+    font_size = config.font_size_default, -- body text; the rest follows it
     jump_index = nil, -- thread-wide number of the post to open at
     on_close = nil,       -- called on back
     on_page_action = nil, -- receives "prevpage", "nextpage", or ("jump", n)
@@ -74,22 +75,19 @@ local RULE = Blitbuffer.gray(0.13)
 local RULE_QUOTE = Blitbuffer.gray(0.4)
 local INK_QUOTE_HEADER = Blitbuffer.gray(0.667)
 
-local BODY_SIZE = Screen:scaleBySize(14)
-local SMALL_SIZE = Screen:scaleBySize(11)
-local NAME_SIZE = Screen:scaleBySize(16)
 local AVATAR_SIZE = Screen:scaleBySize(40)
 local QUOTE_COLLAPSED_LINES = postblocks.QUOTE_COLLAPSED_LINES
 
-local function body_face()
-    return Font:getFace("cfont", BODY_SIZE)
+function ThreadView:body_face()
+    return Font:getFace("cfont", Screen:scaleBySize(self.font_size))
 end
 
-local function small_face()
-    return Font:getFace("cfont", SMALL_SIZE)
+function ThreadView:small_face()
+    return Font:getFace("cfont", Screen:scaleBySize(self.font_size - 3))
 end
 
-local function name_face()
-    return Font:getFace("cfont", NAME_SIZE)
+function ThreadView:name_face()
+    return Font:getFace("cfont", Screen:scaleBySize(self.font_size + 2))
 end
 
 -- A tappable region around any widget: taps are the one gesture the
@@ -119,10 +117,10 @@ function TapArea:onTapSelectArea()
     return true
 end
 
-local function meta_label(text, face)
+local function meta_label(view, text)
     return TextWidget:new{
         text = text,
-        face = face or small_face(),
+        face = view:small_face(),
         fgcolor = INK_META,
     }
 end
@@ -130,10 +128,10 @@ end
 --- Placeholder line for an image or embed. Width-bounded like the header
 --- lines in post_card, because labels carry filenames and alt text of any
 --- length.
-local function block_label(text, width, bg)
+local function block_label(view, text, width, bg)
     return TextBoxWidget:new{
         text = text,
-        face = small_face(),
+        face = view:small_face(),
         fgcolor = INK_META,
         bgcolor = bg,
         width = width,
@@ -192,7 +190,7 @@ local function quote_block_widget(view, post_idx, block_idx, block, width, bg)
         end
         parts[#parts + 1] = TextBoxWidget:new{
             text = header_text,
-            face = small_face(),
+            face = view:small_face(),
             bold = block.mentions_you or nil,
             fgcolor = INK_QUOTE_HEADER,
             bgcolor = bg,
@@ -204,7 +202,7 @@ local function quote_block_widget(view, post_idx, block_idx, block, width, bg)
     -- and its line list tells us whether it needs collapsing at all.
     local full = TextBoxWidget:new{
         text = block.text,
-        face = body_face(),
+        face = view:body_face(),
         bgcolor = bg,
         width = width,
     }
@@ -213,19 +211,19 @@ local function quote_block_widget(view, post_idx, block_idx, block, width, bg)
     if collapsed and not expanded then
         parts[#parts + 1] = TextBoxWidget:new{
             text = collapsed,
-            face = body_face(),
+            face = view:body_face(),
             bgcolor = bg,
             width = width,
         }
         parts[#parts + 1] = TapArea:new{
-            content = meta_label(string.format(_("+%d lines"), remaining)),
+            content = meta_label(view, string.format(_("+%d lines"), remaining)),
             callback = function() view:toggle_quote(post_idx, block_idx) end,
         }
     else
         parts[#parts + 1] = full
         if collapsed then
             parts[#parts + 1] = TapArea:new{
-                content = meta_label(_("less")),
+                content = meta_label(view, _("less")),
                 callback = function() view:toggle_quote(post_idx, block_idx) end,
             }
         end
@@ -254,7 +252,7 @@ local function spoiler_block_widget(view, post_idx, block, width)
         -- black must be carried here too, not just the frame's background.
         TextBoxWidget:new{
             text = revealed and block.text or _("spoiler (tap to view)"),
-            face = body_face(),
+            face = view:body_face(),
             fgcolor = revealed and Blitbuffer.COLOR_WHITE or Blitbuffer.gray(0.6),
             bgcolor = Blitbuffer.COLOR_BLACK,
             width = width - 2 * padding,
@@ -308,7 +306,7 @@ local function post_card(view, post_idx, post, inner_width, is_first)
     local name_block = {}
     name_block[#name_block + 1] = TextBoxWidget:new{
         text = (post.author_name or "?") .. badges_for(post),
-        face = name_face(),
+        face = view:name_face(),
         bold = true,
         bgcolor = background,
         width = name_width,
@@ -316,7 +314,7 @@ local function post_card(view, post_idx, post, inner_width, is_first)
     if post.custom_title and post.custom_title ~= "" then
         name_block[#name_block + 1] = TextBoxWidget:new{
             text = post.custom_title,
-            face = small_face(),
+            face = view:small_face(),
             fgcolor = INK_META,
             bgcolor = background,
             width = name_width,
@@ -325,7 +323,7 @@ local function post_card(view, post_idx, post, inner_width, is_first)
     if post.date_raw and post.date_raw ~= "" then
         name_block[#name_block + 1] = TextBoxWidget:new{
             text = post.date_raw .. (post.index and ("  - post #" .. post.index) or ""),
-            face = small_face(),
+            face = view:small_face(),
             fgcolor = INK_META,
             bgcolor = background,
             width = name_width,
@@ -337,7 +335,7 @@ local function post_card(view, post_idx, post, inner_width, is_first)
         and not (view.forum_id and config.hide_regdate_forums[view.forum_id]) then
         name_block[#name_block + 1] = TextBoxWidget:new{
             text = "joined " .. post.regdate,
-            face = small_face(),
+            face = view:small_face(),
             fgcolor = INK_META,
             bgcolor = background,
             width = name_width,
@@ -355,7 +353,7 @@ local function post_card(view, post_idx, post, inner_width, is_first)
         elseif block.type == "spoiler" then
             content[#content + 1] = spoiler_block_widget(view, post_idx, block, inner_width)
         elseif block.type == "image" then
-            local label = block_label(block.label, inner_width, background)
+            local label = block_label(view, block.label, inner_width, background)
             if block.src and view.on_image_tap then
                 content[#content + 1] = TapArea:new{
                     content = label,
@@ -365,11 +363,11 @@ local function post_card(view, post_idx, post, inner_width, is_first)
                 content[#content + 1] = label
             end
         elseif block.type == "embed" then
-            content[#content + 1] = block_label(block.label, inner_width, background)
+            content[#content + 1] = block_label(view, block.label, inner_width, background)
         else
             content[#content + 1] = TextBoxWidget:new{
                 text = block.text,
-                face = body_face(),
+                face = view:body_face(),
                 bgcolor = background,
                 width = inner_width,
             }
@@ -476,7 +474,7 @@ function ThreadView:build()
         content_height = content_height + Screen:scaleBySize(24)
         thread_parts[#thread_parts + 1] = TextBoxWidget:new{
             text = _("End of the thread"),
-            face = small_face(),
+            face = self:small_face(),
             fgcolor = INK_META,
             bgcolor = BG_PAGE,
             width = inner_width,
@@ -485,7 +483,7 @@ function ThreadView:build()
         content_height = content_height + widget_height(thread_parts[#thread_parts], 0)
         thread_parts[#thread_parts + 1] = TextBoxWidget:new{
             text = _("The frog says: GET OUT."),
-            face = small_face(),
+            face = self:small_face(),
             fgcolor = INK_META,
             bgcolor = BG_PAGE,
             width = inner_width,
@@ -694,12 +692,17 @@ function ThreadView:onPageAction(action, target)
     end
 end
 
+--- Take the view off the screen and stop its background avatar pass.
+function ThreadView:discard()
+    self.discarded = true
+    UIManager:close(self)
+end
+
 function ThreadView:handleBack()
-    self.discarded = true -- stops any pending scheduled avatar pass
     if self.on_close then
         self.on_close(nil)
     end
-    UIManager:close(self)
+    self:discard()
 end
 
 function ThreadView:onClose()

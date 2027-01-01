@@ -72,9 +72,9 @@ describe("posthtml sanitizer", function()
         assert.matches("%[linked image: abc%.jpg%]", image)
     end)
 
-    it("leaves entities valid, escaping only bare ampersands", function()
-        assert.equals("a &amp; b &amp; &lt;c&gt; &quot;d&quot; &apos;e&apos; &#233; &#xe9; &#233; &amp;bogus;",
-            posthtml.sanitize_body("a & b &amp; &lt;c&gt; &quot;d&quot; &apos;e&apos; &#233; &#xe9; &eacute; &bogus;"))
+    it("leaves entities encoded, for postblocks to decode once", function()
+        local text = "a & b &amp; &lt;c&gt; &quot;d&quot; &#233; &eacute; &amp;lt; &bogus;"
+        assert.equals(text, posthtml.sanitize_body(text))
     end)
 
     it("escapes a smilie code that looks like markup", function()

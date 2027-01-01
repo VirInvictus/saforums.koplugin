@@ -12,9 +12,8 @@ local cp1252 = require("saforums.cp1252")
 local htmltext = {}
 
 --- Named entities the site's pages use, by codepoint: punctuation and the
---- Windows-1252 letters, not the whole HTML5 table. The five XML ones are
---- syntax rather than text, so posthtml treats them separately.
-htmltext.entity_codepoints = {
+--- Windows-1252 letters, not the whole HTML5 table.
+local entity_codepoints = {
     nbsp = 0xA0, hellip = 0x2026, mdash = 0x2014, ndash = 0x2013,
     ldquo = 0x201C, rdquo = 0x201D, lsquo = 0x2018, rsquo = 0x2019,
     sbquo = 0x201A, bdquo = 0x201E, laquo = 0xAB, raquo = 0xBB,
@@ -35,7 +34,7 @@ htmltext.entity_codepoints = {
 }
 
 local named = { amp = "&", lt = "<", gt = ">", quot = '"', apos = "'" }
-for name, codepoint in pairs(htmltext.entity_codepoints) do
+for name, codepoint in pairs(entity_codepoints) do
     named[name] = cp1252.utf8_encode(codepoint)
 end
 named.nbsp = " " -- a plain space, so trim and whitespace collapsing see it

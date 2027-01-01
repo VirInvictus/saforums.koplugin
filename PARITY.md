@@ -21,7 +21,7 @@ Not ported, deliberately: alternate app icons, tilt scroll, Handoff, URL scheme,
 Imgur account flows, autocorrect flags, Liquid Glass anything, iOS share sheet,
 WidgetKit (does not exist in Awful either).
 
-## Wave A: reading parity (the posts view)
+## Wave A: reading parity (the posts view), shipped in v0.4.0
 
 1. Seen-tint and token retune: page bg gray(0.96), cards white, rules #ddd
    (gray 0.13), meta ink #b3b3b3 (30% black), seen tint #e8e8e8-family; current
@@ -44,7 +44,7 @@ WidgetKit (does not exist in Awful either).
 10. Linkified-image and video/tweet/bsky placeholders in meta gray.
 11. End marker polish: centered, spaced, "End of the thread" + frog.
 
-## Wave B: lists and bookmarks parity
+## Wave B: lists and bookmarks parity, shipped in v0.5.0
 
 1. Hold menu on every thread row (forum lists too): open first page / open at
    first unread (explicit continue) / mark unread / add-remove bookmark /
@@ -59,7 +59,7 @@ WidgetKit (does not exist in Awful either).
    noseen; spec param addition).
 6. Tag filter per forum (posticon param), filter memory per forum.
 7. Announcements block on forum lists (a.announcement rows, unread tracking
-   by title, body via announcement.php — spec decision noted).
+   by title, body via announcement.php).
 8. Forums list parity: favorites section, expand/collapse state per forum,
    group separators, favorites reorder.
 9. Refresh throttling + list caching (15 min forum lists, 10 min bookmarks,

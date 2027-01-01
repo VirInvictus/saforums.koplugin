@@ -1,5 +1,23 @@
 # patchnotes
 
+## v0.6.0 (2027-01-01): One view per thread, a font size setting and less dead code
+
+- Turning a page replaces the page you were on. Back returns to the thread
+  list in one press however far you read, memory use stays flat, and avatar
+  downloads for a page you left stop. If the next page fails to load, you
+  stay where you were.
+- New setting: Tools > SA Forums > Post font size, from 12 to 22. The default
+  is the size it has always been.
+- "Fetching..." messages appear while something loads and go away when it is
+  done. They used to appear after the wait and then sit on top of the page.
+- "Clear session" asks before logging you out.
+- Images you have viewed are kept up to 64 MB; after that the ones you have
+  not looked at for longest are deleted.
+- Removed the unused EPUB and HTML renderers and the check for old EPUB files
+  at every KOReader start. Thread files left by v0.1.0 in the plugin's data
+  folder are yours to keep or delete.
+- Docs: README, spec, roadmap and the parity plan match what ships.
+
 ## v0.5.7 (2027-01-01): Fix stale lists and thread-open crashes
 
 - "Refresh forum list" shows the refreshed list. It used to fetch the new one
@@ -207,7 +225,8 @@ the desktop emulator.
   (TextBoxWidget, ImageWidget, FrameContainer) - no HTML engine, no
   generated files, nothing in the reader history.
 - Scrolling works: ScrollableContainer with proper show_parent, page keys
-  and touch gestures, per-thread and per-page scroll positions.
+  and touch gestures. (This entry first claimed saved scroll positions; they
+  are not saved across pages or restarts.)
 - Avatars fetch once per poster, cache on device, and appear beside author
   names after first paint.
 - Bookmark shelf with unread counts; tapping a bookmarked thread continues

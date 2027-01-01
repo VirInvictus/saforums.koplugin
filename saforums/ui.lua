@@ -1,13 +1,13 @@
 --[[
-Device-facing flow: login, cookie import, forum index, thread lists, and
-opening a thread as an EPUB in the reader. Everything network-adjacent here
-runs only on the device; the pure layers underneath are the tested part.
+Device-facing flows: login, cookie import, forum index, thread lists, and
+threads in the native view. The pure layers underneath do the parsing.
 
-Read-state discipline lives in the URLs this module builds: every thread
-fetch carries noseen=1 (spec: Semantics > Read state); nothing in Phase 1
-marks anything read.
+Read-state discipline lives in the URLs this module builds: every implicit
+thread fetch carries noseen=1, and only an explicit choice by the reader
+changes what the site has marked read (spec: Semantics > Read state).
 --]]
 
+local ConfirmBox = require("ui/widget/confirmbox")
 local DataStorage = require("datastorage")
 local Device = require("device")
 local InfoMessage = require("ui/widget/infomessage")
@@ -15,7 +15,6 @@ local InputDialog = require("ui/widget/inputdialog")
 local LuaSettings = require("luasettings")
 local Menu = require("ui/widget/menu")
 local NetworkMgr = require("ui/network/manager")
-local ReaderUI = require("apps/reader/readerui")
 local UIManager = require("ui/uimanager")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
@@ -68,17 +67,6 @@ function SaforumsUI:save_list_state()
     self.settings:flush()
 end
 
---- Thread-book shelf LRU (spec: Rendering; policy set 2026-10-08): oldest
---- books beyond the cap are deleted at plugin start, sidecars included.
-function ui.enforce_retention()
-    local retention = require("saforums.retention")
-    local settings = LuaSettings:open(
-        ("%s/%s"):format(DataStorage:getSettingsDir(), "saforums_settings.lua"))
-    local cap = tonumber(settings:readSetting("saforums_retention_cap")) or 100
-    local dir = (DataStorage:getFullDataDir() or DataStorage:getDataDir()) .. "/saforums"
-    retention.enforce(dir, cap)
-end
-
 function SaforumsUI:save_session()
     self.settings:saveSetting("saforums", self.session:to_table())
     self.settings:flush()
@@ -88,6 +76,21 @@ function SaforumsUI:message(text, timeout)
     local toast = InfoMessage:new{ text = text, timeout = timeout or 2 }
     UIManager:show(toast)
     return toast
+end
+
+--- Run request online, under a toast that comes down the moment it returns,
+--- then hand its results to on_done. The request blocks, and KOReader only
+--- paints between event-loop turns: without the forced repaint the toast
+--- would first appear when the wait is already over.
+function SaforumsUI:fetch(text, request, on_done)
+    self:when_online(function()
+        local toast = InfoMessage:new{ text = text }
+        UIManager:show(toast)
+        UIManager:forceRePaint()
+        local first, second = request()
+        UIManager:close(toast)
+        on_done(first, second)
+    end)
 end
 
 --- Map a session result to a human message; true when it was an error.
@@ -180,10 +183,9 @@ function SaforumsUI:prompt_password(username, then_run)
                         local password = dialog:getInputText()
                         if password == "" then return end
                         UIManager:close(dialog)
-                        local toast = self:message(_("Logging in…"), nil)
-                        self:when_online(function()
-                            local document, result = self.session:login(username, password)
-                            pcall(function() UIManager:close(toast) end)
+                        self:fetch(_("Logging in…"), function()
+                            return self.session:login(username, password)
+                        end, function(document, result)
                             if document then
                                 self.settings:saveSetting("saforums_username", username)
                                 self:save_session()
@@ -245,9 +247,15 @@ function SaforumsUI:import_cookie(name, then_run)
 end
 
 function SaforumsUI:clear_session()
-    self.session.jar:clear_session()
-    self:save_session()
-    self:message(_("Session cleared."), 2)
+    UIManager:show(ConfirmBox:new{
+        text = _("Clear your saved SA Forums session? You will have to log in or import cookies again."),
+        ok_text = _("Clear"),
+        ok_callback = function()
+            self.session.jar:clear_session()
+            self:save_session()
+            self:message(_("Session cleared."), 2)
+        end,
+    })
 end
 
 -- ---------------------------------------------------------------------------
@@ -498,9 +506,9 @@ function SaforumsUI:render_thread_list(list_url, page_number, title, source, for
 
     local token = {}
     self._list_token = token
-    self:message(_("Fetching threads…"))
-    self:when_online(function()
-        local result = self.session:get(list_url)
+    self:fetch(_("Fetching threads…"), function()
+        return self.session:get(list_url)
+    end, function(result)
         if self:show_result_error(result) then return end
         local parsed = threadlistparser.parse(result.body or "")
         self.cache:put(key, parsed)
@@ -939,46 +947,47 @@ end
 --- tracked by title (spec: Read state).
 function SaforumsUI:open_announcement(forum_id, announcement)
     self._list_token = nil -- as in open_thread: no swap beneath the reader
-    self:message(_("Fetching announcement…"))
-    self:when_online(function()
-        local key = "announcements:" .. tostring(forum_id)
-        local body_html
-        if self.cache:fresh(key, config.cache_ttl_announcements) then
-            body_html = self.cache:get(key)
-        else
-            local result = self.session:get(config.base_url .. "/announcement.php?forumid=" .. forum_id)
-            if self:show_result_error(result) then return end
-            body_html = self:parse_announcement_body(result.body or "")
-            if body_html then
-                self.cache:put(key, body_html)
-                self:save_list_state()
-            end
-        end
+    local key = "announcements:" .. tostring(forum_id)
+    if self.cache:fresh(key, config.cache_ttl_announcements) then
+        self:show_announcement(forum_id, announcement, self.cache:get(key))
+        return
+    end
+    self:fetch(_("Fetching announcement…"), function()
+        return self.session:get(config.base_url .. "/announcement.php?forumid=" .. forum_id)
+    end, function(result)
+        if self:show_result_error(result) then return end
+        local body_html = self:parse_announcement_body(result.body or "")
         if not body_html then
             self:message(_("The announcement body did not parse."), 3)
             return
         end
-        self.read_announcements[announcement.title or ""] = true
-        self:save_list_state()
-        local ThreadView = require("saforums.threadview")
-        UIManager:show(ThreadView:new{
-            title = announcement.title or _("Announcement"),
-            posts = { {
-                index = 1,
-                author_name = announcement.author_name,
-                author_is_op = true,
-                date_raw = announcement.last_post_date,
-                body_html = body_html,
-                seen = true,
-            } },
-            avatars = {},
-            forum_id = forum_id,
-            username = self:username(),
-            page = 1,
-            total_pages = 1,
-            on_close = function() end,
-        })
+        self.cache:put(key, body_html)
+        self:show_announcement(forum_id, announcement, body_html)
     end)
+end
+
+function SaforumsUI:show_announcement(forum_id, announcement, body_html)
+    self.read_announcements[announcement.title or ""] = true
+    self:save_list_state()
+    local ThreadView = require("saforums.threadview")
+    UIManager:show(ThreadView:new{
+        title = announcement.title or _("Announcement"),
+        posts = { {
+            index = 1,
+            author_name = announcement.author_name,
+            author_is_op = true,
+            date_raw = announcement.last_post_date,
+            body_html = body_html,
+            seen = true,
+        } },
+        avatars = {},
+        forum_id = forum_id,
+        username = self:username(),
+        font_size = ui.font_size(self.settings),
+        page = 1,
+        total_pages = 1,
+        on_close = function() end,
+    })
 end
 
 function SaforumsUI:parse_announcement_body(html)
@@ -994,6 +1003,9 @@ function SaforumsUI:parse_announcement_body(html)
     return table.concat(parts, "<br/>")
 end
 
+--- Open one page of a thread. opts: page, mode ("browse", or "continue" at
+--- the first unread post), and replaces, the view a page turn came from: it
+--- is closed once the new page is ready, so a failed turn leaves it alone.
 function SaforumsUI:open_thread(thread, opts)
     opts = opts or {}
     -- A thread on top invalidates any pending stale-while-revalidate swap:
@@ -1001,16 +1013,16 @@ function SaforumsUI:open_thread(thread, opts)
     self._list_token = nil
     local page = opts.page or 1
     local mode = opts.mode or "browse"
-    self:message(_("Fetching thread…"))
-    self:when_online(function()
-        local url = config.base_url .. "/showthread.php?threadid=" .. thread.id
-            .. "&perpage=" .. config.perpage
-        if mode == "continue" then
-            url = url .. "&goto=newpost"
-        else
-            url = url .. "&pagenumber=" .. page .. "&noseen=1"
-        end
-        local result = self.session:get(url)
+    local url = config.base_url .. "/showthread.php?threadid=" .. thread.id
+        .. "&perpage=" .. config.perpage
+    if mode == "continue" then
+        url = url .. "&goto=newpost"
+    else
+        url = url .. "&pagenumber=" .. page .. "&noseen=1"
+    end
+    self:fetch(_("Fetching thread…"), function()
+        return self.session:get(url)
+    end, function(result)
         if self:show_result_error(result) then return end
         if mode == "continue" then
             self:lists_changed() -- the fetch itself marked the page read
@@ -1061,19 +1073,20 @@ function SaforumsUI:open_thread(thread, opts)
             thread_id = thread_id,
             forum_id = parsed.forum_id,
             username = self:username(),
+            font_size = ui.font_size(self.settings),
             page = this_page,
             total_pages = total_pages,
             jump_index = jump_index,
             on_close = function() end,
             on_page_action = function(action, target)
                 if action == "jump" then
-                    self:open_thread(thread, { page = target, mode = "browse" })
+                    self:open_thread(thread, { page = target, mode = "browse", replaces = view })
                     return
                 end
                 local delta = action == "nextpage" and 1 or -1
                 local next_target = this_page + delta
                 if next_target >= 1 and next_target <= total_pages then
-                    self:open_thread(thread, { page = next_target, mode = "browse" })
+                    self:open_thread(thread, { page = next_target, mode = "browse", replaces = view })
                 end
             end,
             on_post_hold = function(post)
@@ -1083,6 +1096,9 @@ function SaforumsUI:open_thread(thread, opts)
                 self:open_image(src, label)
             end,
         }
+        if opts.replaces then
+            opts.replaces:discard()
+        end
         UIManager:show(view)
 
         -- Avatars are a second pass AFTER first paint: one tick reads the
@@ -1144,10 +1160,9 @@ function SaforumsUI:open_thread(thread, opts)
                                 end
                             end
                             -- Swap faces only into the view the reader is
-                            -- actually looking at: page navigation stacks
-                            -- a newer view, and a full-screen repaint plus
-                            -- flash under it (or under a dialog) would be
-                            -- worse than a face arriving on the next open.
+                            -- actually looking at: a full-screen repaint
+                            -- plus flash under a dialog would be worse
+                            -- than a face arriving on the next open.
                             -- The bytes are already cached either way.
                             local stack = UIManager._window_stack
                             if next(faces) and stack and stack[#stack]
@@ -1166,6 +1181,12 @@ end
 --- imports skip it; mentions simply go unmarked then).
 function SaforumsUI:username()
     return self.settings:readSetting("saforums_username")
+end
+
+--- The reader's post font size, within what the view can lay out.
+function ui.font_size(settings)
+    local size = tonumber(settings:readSetting("saforums_font_size")) or config.font_size_default
+    return math.max(config.font_size_min, math.min(config.font_size_max, size))
 end
 
 --- Permalink to one post (the reference client's format: noseen always,
@@ -1268,10 +1289,9 @@ end
 --- client's copy path): a read-only GET of newreply.php with the post id,
 --- whose vbform carries the quoted text in its message textarea.
 function SaforumsUI:copy_post_bbcode(view, post)
-    self:message(_("Fetching BBcode…"))
-    self:when_online(function()
-        local url = config.base_url .. "/newreply.php?action=newreply&postid=" .. post.id
-        local result = self.session:get(url)
+    self:fetch(_("Fetching BBcode…"), function()
+        return self.session:get(config.base_url .. "/newreply.php?action=newreply&postid=" .. post.id)
+    end, function(result)
         if self:show_result_error(result) then return end
         local quoted = (result.body or ""):match('<textarea[^>]*name="message"[^>]*>(.-)</textarea>')
         if not quoted then
@@ -1328,7 +1348,10 @@ function SaforumsUI:cache_image(src, bytes)
         return nil
     end
     local path = image_cache_path(src)
-    return diskcache.write(path, bytes) and path or nil
+    if not diskcache.write(path, bytes) then return nil end
+    require("saforums.retention").enforce(
+        data_dir() .. "/images", config.image_cache_max_bytes, path)
+    return path
 end
 
 -- A host that answers an image URL with a web page has no image for us; kept
@@ -1353,17 +1376,18 @@ function SaforumsUI:open_image(src, label)
 
     local cached = image_cache_path(src)
     if diskcache.has(cached) then
+        lfs.touch(cached) -- recently viewed, so retention keeps it
         show(cached)
         return
     end
 
-    self:message(_("Fetching image…"))
-    self:when_online(function()
-        local result = self.session:get(src, {
+    self:fetch(_("Fetching image…"), function()
+        return self.session:get(src, {
             raw = true,
             block_timeout = config.image_block_timeout,
             total_timeout = config.image_total_timeout,
         })
+    end, function(result)
         if result.kind == "cloudflare" then
             self:show_result_error(result)
             return
@@ -1384,16 +1408,6 @@ function SaforumsUI:open_image(src, label)
         end
         show(path)
     end)
-end
-
---- Rough landing ratio for a jump target: posts are roughly uniform, so
---- the first unseen post sits at (index-1)/count of the scroll height.
-function SaforumsUI:jump_ratio(jump_index, posts)
-    if not jump_index or #posts == 0 then return 0 end
-    local ratio = (jump_index - 1) / #posts
-    if ratio < 0 then ratio = 0 end
-    if ratio > 0.95 then ratio = 0.95 end
-    return ratio
 end
 
 --- Per-thread, per-page scroll positions for the in-app view.

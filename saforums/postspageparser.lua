@@ -2,8 +2,8 @@
 Parser for showthread.php pages.
 
 Structure contract: spec.md "HTML structure contract", thread page section.
-Post bodies are kept as raw inner HTML; cleanup and rewriting happen in the
-EPUB builder, not here.
+Post bodies are kept as raw inner HTML; posthtml cleans them when the thread
+view renders, not here.
 --]]
 
 local htmlparser = require("htmlparser")

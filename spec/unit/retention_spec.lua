@@ -1,84 +1,68 @@
 require("spec.stubs")
 
--- Real filesystem for the books; DocSettings/ReadHistory/ReadCollection are
--- stubbed recorders so the sidecar-cleanup contract is observable.
-local recorder = { purged = {}, history_removed = {}, collection_removed = {} }
-package.preload["docsettings"] = function()
-    return { open = function(_, path)
-        return { purge = function() recorder.purged[#recorder.purged + 1] = path end }
-    end }
-end
-package.preload["readhistory"] = function()
-    return {
-        removeItemByPath = function(_, path) recorder.history_removed[#recorder.history_removed + 1] = path end,
-    }
-end
-package.preload["readcollection"] = function()
-    return {
-        removeItem = function(_, path) recorder.collection_removed[#recorder.collection_removed + 1] = path end,
-    }
-end
-
-local lfs = require("lfs")
+-- Real files: retention is all about what is left on disk.
 package.preload["libs/libkoreader-lfs"] = function()
     return require("lfs")
 end
 
+local lfs = require("lfs")
 local retention = require("saforums.retention")
 
 describe("retention", function()
     local dir
 
+    -- Five 100-byte files, 1 the oldest, and a directory to leave alone.
     before_each(function()
-        recorder.purged, recorder.history_removed, recorder.collection_removed = {}, {}, {}
         dir = os.tmpname()
         os.remove(dir)
         lfs.mkdir(dir)
-        -- Five books, aged minutes apart; one stray non-epub that must be ignored.
+        lfs.mkdir(dir .. "/sub")
         for i = 1, 5 do
-            local path = dir .. string.format("/thread-%d.epub", i)
-            local handle = io.open(path, "w")
-            handle:write("x")
+            local path = dir .. "/" .. i .. ".png"
+            local handle = io.open(path, "wb")
+            handle:write(("x"):rep(100))
             handle:close()
             lfs.touch(path, 1700000000 + i * 60)
         end
-        local stray = io.open(dir .. "/avatars-x", "w")
-        stray:write("x")
-        stray:close()
     end)
 
     after_each(function()
-        for name in lfs.dir(dir) do
-            if name ~= "." and name ~= ".." then
-                os.remove(dir .. "/" .. name)
-            end
+        lfs.rmdir(dir .. "/sub")
+        for i = 1, 5 do os.remove(dir .. "/" .. i .. ".png") end
+        lfs.rmdir(dir)
+    end)
+
+    local function left()
+        local out = {}
+        for i = 1, 5 do
+            if lfs.attributes(dir .. "/" .. i .. ".png", "mode") then out[#out + 1] = i end
         end
-        os.remove(dir)
+        return out
+    end
+
+    it("deletes the oldest files until the rest fit", function()
+        assert.equals(2, retention.enforce(dir, 350))
+        assert.same({ 3, 4, 5 }, left())
+        assert.equals("directory", lfs.attributes(dir .. "/sub", "mode"))
     end)
 
-    it("deletes the oldest books beyond the cap", function()
-        local deleted = retention.enforce(dir, 3)
-        assert.equals(2, deleted)
-        assert.is_nil(lfs.attributes(dir .. "/thread-1.epub", "mode"))
-        assert.is_nil(lfs.attributes(dir .. "/thread-2.epub", "mode"))
-        assert.is_not_nil(lfs.attributes(dir .. "/thread-3.epub", "mode"))
-        assert.is_not_nil(lfs.attributes(dir .. "/thread-5.epub", "mode"))
+    it("does nothing within the cap", function()
+        assert.equals(0, retention.enforce(dir, 500))
+        assert.same({ 1, 2, 3, 4, 5 }, left())
     end)
 
-    it("cleans sidecars, history, and collection for each deleted book", function()
-        local deleted = retention.enforce(dir, 3)
-        assert.same({ dir .. "/thread-1.epub", dir .. "/thread-2.epub" }, recorder.purged)
-        assert.equals(2, #recorder.history_removed)
-        assert.equals(2, #recorder.collection_removed)
+    it("counts a viewed file as recent", function()
+        lfs.touch(dir .. "/1.png")
+        retention.enforce(dir, 250)
+        assert.same({ 1, 5 }, left())
     end)
 
-    it("does nothing when the shelf is within the cap", function()
-        assert.equals(0, retention.enforce(dir, 10))
-        assert.equals(0, #recorder.purged)
+    it("never deletes the file about to be shown", function()
+        assert.equals(4, retention.enforce(dir, 50, dir .. "/2.png"))
+        assert.same({ 2 }, left())
     end)
 
-    it("survives a missing directory and a zero cap", function()
-        assert.equals(0, retention.enforce("/tmp/definitely-not-here-9x", 10))
-        assert.equals(0, retention.enforce(dir, 0))
+    it("survives a missing directory", function()
+        assert.equals(0, retention.enforce(dir .. "/nowhere", 10))
     end)
 end)

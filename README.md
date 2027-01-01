@@ -2,15 +2,14 @@
 
 Read the Something Awful Forums on your e-reader. A KOReader plugin for
 lurkers: log in, browse forums and your bookmark shelf, and read threads as
-post cards laid out for e-ink. Posting stays on your phone; this is a
-reading client by design.
+post cards laid out for e-ink. It does not post yet; replying is planned.
 
 ## Status
 
-v0.5.0: the full lurker surface, feature list below. Developed and verified
-in the KOReader emulator; see `patchnotes.md` for what shipped and
-`PARITY.md` for the parity roadmap (composition and gated surfaces such as
-posting, PMs, and search are future work).
+The full reading side works, on a Kindle Oasis and in KOReader's desktop
+emulator. The [latest release](https://github.com/VirInvictus/saforums.koplugin/releases/latest)
+is the current version, `patchnotes.md` says what each one changed, and
+`PARITY.md` lists what is planned: replying, private messages and search.
 
 ## Features
 
@@ -28,6 +27,11 @@ posting, PMs, and search are future work).
 - The posts view: bordered cards with avatars, seen tinting (bright means
   new), quotes that collapse past three lines, tap-to-reveal spoilers,
   tap-to-view images, jump-to-page, and the end-of-thread frog.
+- Hold a post: copy its link, its text or its BBcode, or mark the thread read
+  up to there.
+- Settings in the plugin's menu: post font size, and whether avatars are
+  downloaded (they load in the background; off shows only the ones already on
+  the device).
 - Polite list caching: lists open instantly while fresh (15 minutes for
   forum lists, 10 for bookmarks, 6 hours for the index) and refresh in the
   background when stale; an explicit refresh always wins.
@@ -51,7 +55,8 @@ Credentials stay on the device.
 ## Design notes
 
 - Posts render through KOReader's own widgets in the app: no HTML engine, no
-  generated files, nothing in your reading history, nothing to clean up.
+  generated files, nothing in your reading history. Viewed images are kept on
+  the device up to 64 MB, oldest out first.
 - The design is a grayscale port of the Awful.app posts-view theme; post
   cards, seen tinting, avatars, and the end-of-thread frog are all part of
   that port.
