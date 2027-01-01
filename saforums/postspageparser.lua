@@ -127,4 +127,18 @@ function postspageparser.parse(html)
     return result
 end
 
+--- The body of an announcement.php page: its post cells' HTML joined, nil
+--- when there is none.
+function postspageparser.parse_announcement(html)
+    local root = htmlparser.parse(html, 200000)
+    local parts = {}
+    for _, postbody in ipairs(root:select("td.postbody")) do
+        parts[#parts + 1] = htmltext.content(postbody)
+    end
+    if #parts == 0 then
+        return nil
+    end
+    return table.concat(parts, "<br/>")
+end
+
 return postspageparser

@@ -2,7 +2,7 @@
 SA Forums for KOReader: read forums.somethingawful.com on an e-reader.
 
 This file is the plugin's entry in the Tools menu and its settings; every
-flow behind the menu lives in saforums/ui.lua.
+flow behind the menu starts in saforums/ui.lua.
 
 Plugin shape note: KOReader's PluginLoader instantiates plugins as
 WidgetContainer classes (pcall(plugin.new, ...)), so this file must return
@@ -10,22 +10,15 @@ a class made with WidgetContainer:extend, with registration work inside
 init(); a plain table fails to load with a nil-call error.
 --]]
 
-local DataStorage = require("datastorage")
 local Dispatcher = require("dispatcher")
 local InfoMessage = require("ui/widget/infomessage")
-local LuaSettings = require("luasettings")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local _ = require("gettext")
 
 local config = require("saforums.config")
+local store = require("saforums.store")
 local ui = require("saforums.ui")
-
--- The plugin's settings file (the same store saforums/ui.lua reads).
-local function saforums_settings()
-    return LuaSettings:open(
-        ("%s/%s"):format(DataStorage:getSettingsDir(), "saforums_settings.lua"))
-end
 
 -- Top-of-Tools placement, Storefront's mechanism: KOReader orders menu
 -- entries through these order tables, and entries missing from them land
@@ -109,11 +102,11 @@ end
 
 function Saforums:onSetFontSize(touchmenu_instance)
     local SpinWidget = require("ui/widget/spinwidget")
-    local settings = saforums_settings()
+    local settings = store.open_settings()
     UIManager:show(SpinWidget:new{
         title_text = _("Post font size"),
         info_text = _("Names and dates scale with it. Applies to the next page you open."),
-        value = ui.font_size(settings),
+        value = store.font_size(settings),
         value_min = config.font_size_min,
         value_max = config.font_size_max,
         default_value = config.font_size_default,
@@ -157,7 +150,7 @@ function Saforums:addToMainMenu(menu_items)
             },
             {
                 text_func = function()
-                    return _("Post font size: ") .. ui.font_size(saforums_settings())
+                    return _("Post font size: ") .. store.font_size(store.open_settings())
                 end,
                 keep_menu_open = true,
                 callback = function(touchmenu_instance)
@@ -172,11 +165,11 @@ function Saforums:addToMainMenu(menu_items)
                 -- defaults ON; the toggle turns the network half off for
                 -- anyone who prefers cached faces only.
                 checked_func = function()
-                    local settings = saforums_settings()
+                    local settings = store.open_settings()
                     return settings:readSetting("saforums_fetch_avatars") ~= false
                 end,
                 callback = function()
-                    local settings = saforums_settings()
+                    local settings = store.open_settings()
                     local enabled = settings:readSetting("saforums_fetch_avatars") ~= false
                     settings:saveSetting("saforums_fetch_avatars", not enabled)
                     settings:flush()

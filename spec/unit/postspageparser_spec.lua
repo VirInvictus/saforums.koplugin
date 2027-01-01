@@ -151,3 +151,11 @@ describe("postspageparser sidebar edge cases", function()
         assert.is_nil(sidebar("", "").author_id)
     end)
 end)
+
+describe("announcement pages", function()
+    it("join every post cell, and say when there is none", function()
+        assert.equals("one<br/><b>two</b>", postspageparser.parse_announcement(
+            '<table><tr><td class="postbody">one</td></tr><tr><td class="postbody"><b>two</b></td></tr></table>'))
+        assert.is_nil(postspageparser.parse_announcement("<p>moved</p>"))
+    end)
+end)

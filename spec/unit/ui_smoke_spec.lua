@@ -579,6 +579,26 @@ describe("landing and layout", function()
         assert.is_false(shown.posts[3].seen)
     end)
 
+    it("opening a page directly starts at its top, unread posts or not", function()
+        local file = io.open("spec/fixtures/postspage.html", "r")
+        local html = file:read("*a")
+        file:close()
+        package.loaded["luasettings"].__store["saforums_fetch_avatars"] = false
+        local instance = ui.new()
+        local shown
+        package.loaded["ui/uimanager"].show = function(_, w) if w.posts then shown = w end end
+        instance.session.get = function() return { kind = "ok", code = 200, body = html } end
+        instance:open_thread({ id = "4231003" }, { page = 1, mode = "browse" })
+        assert.is_nil(shown.jump_index)
+        -- the page's own seen markers stand
+        assert.is_true(shown.posts[2].seen)
+        assert.is_false(shown.posts[3].seen)
+        -- while continuing without a redirect target finds the first unread
+        instance:open_thread({ id = "4231003" }, { mode = "continue" })
+        package.loaded["luasettings"].__store["saforums_fetch_avatars"] = nil
+        assert.equals(3, shown.jump_index)
+    end)
+
     it("spaces the quote bar with a horizontal span", function()
         local spans = {}
         local hspan = package.loaded["ui/widget/horizontalspan"]
@@ -780,23 +800,6 @@ describe("wave A: reading parity interactions", function()
 end)
 
 describe("wave A: post actions", function()
-    it("permalinks follow the reference format", function()
-        assert.equals(
-            "https://forums.somethingawful.com/showthread.php?threadid=42&perpage=40&noseen=1#post77",
-            ui.post_permalink("42", 1, "77"))
-        assert.equals(
-            "https://forums.somethingawful.com/showthread.php?threadid=42&perpage=40&noseen=1&pagenumber=3#post77",
-            ui.post_permalink("42", 3, "77"))
-    end)
-
-    it("copy post text strips the presentation markers", function()
-        local instance = ui.new()
-        local text = instance:post_plain_text({
-            body_html = "<blockquote><h4>x posted:</h4>quoted <b>words</b></blockquote>tail",
-        })
-        assert.equals("x posted:\nquoted words\ntail", text)
-    end)
-
     it("the post menu wires copy and mark-read actions", function()
         local buttondialog = require("ui/widget/buttondialog")
         local dialog_options
@@ -887,26 +890,9 @@ describe("wave A: post actions", function()
         os.execute("rm -rf '" .. root .. "'")
     end
 
-    it("caches the first image ever, and keeps look-alike URLs apart", function()
+    it("caches the first image ever", function()
         with_disk(function()
-            local instance = ui.new()
-            local base = "https://cdn.fixture.invalid/" .. ("x"):rep(100)
-            local one = instance:cache_image(base .. "/alpha.png", "ALPHA")
-            local two = instance:cache_image(base .. "/bravo.png", "BRAVO")
-            assert.is_string(one)
-            assert.are_not.equal(one, two)
-            local file = io.open(two, "rb")
-            assert.equals("BRAVO", file:read("*a"))
-            file:close()
-        end)
-    end)
-
-    it("names cached files so the viewer accepts them", function()
-        with_disk(function()
-            local instance = ui.new()
-            assert.matches("%.png$", instance:cache_image(
-                "https://forums.somethingawful.com/attachment.php?attachmentid=1", "x"))
-            assert.matches("%.gif$", instance:cache_image("https://img.fixture.invalid/a.GIF?x=1", "x"))
+            assert.is_string(ui.new():cache_image("https://img.fixture.invalid/a.png", "ALPHA"))
         end)
     end)
 
@@ -964,37 +950,6 @@ describe("wave B: lists and bookmarks", function()
         return labels
     end
 
-    it("rich rows carry the secondary line, star letter, and unread badge", function()
-        local instance = ui.new()
-        local item = instance:thread_list_item({
-            title = "A Thread", replies = 83, unread_count = 12,
-            star = 1, last_post_author = "Killer",
-        }, "forum")
-        assert.matches("^A Thread %[R%]", item.text)
-        assert.matches("3 pages", item.text)
-        assert.matches("83 replies", item.text)
-        assert.matches("Killed by Killer", item.text)
-        assert.equals("12", item.mandatory)
-        assert.is_truthy(item.bold)
-    end)
-
-    it("read threads show killed-by, never-opened show posted-by", function()
-        local instance = ui.new()
-        local read_item = instance:thread_list_item(
-            { title = "R", is_read = true, last_post_author = "Killer" }, "forum")
-        assert.matches("Killed by Killer", read_item.text)
-        local new_item = instance:thread_list_item(
-            { title = "N", author_name = "Starter" }, "forum")
-        assert.matches("Posted by Starter", new_item.text)
-    end)
-
-    it("ratings render in the secondary line", function()
-        local instance = ui.new()
-        local item = instance:thread_list_item(
-            { title = "T", rating_average = 4.0, rating_votes = 3 }, "forum")
-        assert.matches("4%.0 %(3 votes%)", item.text)
-    end)
-
     it("the hold menu matches thread state conditions", function()
         local buttondialog = require("ui/widget/buttondialog")
         local captured
@@ -1039,24 +994,6 @@ describe("wave B: lists and bookmarks", function()
         instance:list_item_tapped({ thread = { id = "9", is_read = true } },
             parsed, 1, "t", "bookmarks", nil, "url")
         assert.equals("continue", opened.mode)
-    end)
-
-    it("the bookmark filter narrows rows client-side", function()
-        local instance = ui.new()
-        local threads = {
-            { title = "u", unread_count = 3 },
-            { title = "r", is_read = true },
-            { title = "s", star = 2 },
-        }
-        instance.bookmark_filter = "unread"
-        assert.equals(1, #instance:filter_bookmarks(threads, "bookmarks"))
-        instance.bookmark_filter = "read"
-        assert.equals(1, #instance:filter_bookmarks(threads, "bookmarks"))
-        instance.bookmark_filter = "star2"
-        assert.equals(1, #instance:filter_bookmarks(threads, "bookmarks"))
-        instance.bookmark_filter = "all"
-        assert.equals(3, #instance:filter_bookmarks(threads, "bookmarks"))
-        assert.equals(3, #instance:filter_bookmarks(threads, "forum"))
     end)
 
     it("a fresh cache renders with no fetch; force bypasses; stale renders and refetches", function()

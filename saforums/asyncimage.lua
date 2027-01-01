@@ -327,7 +327,7 @@ end
 -- ---------------------------------------------------------------------------
 
 --- Start a batch of fetches. One batch per instance: a second start()
---- would orphan the first batch's sockets, and ui.lua news an instance
+--- would orphan the first batch's sockets, and thread_ui.lua news an instance
 --- per thread open. opts:
 ---   tasks         { { uid = ..., src = url }, ... }
 ---   on_complete   function(results) with results[uid] = body or nil

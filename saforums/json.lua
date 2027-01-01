@@ -7,6 +7,8 @@ arrays, objects, \u escapes incl. surrogate pairs) and fails loudly with a
 position on anything else.
 --]]
 
+local cp1252 = require("saforums.cp1252")
+
 local json = {}
 
 local function decode_error(s, i, message)
@@ -69,25 +71,7 @@ local function decode_string(s, i)
                 elseif codepoint >= 0xDC00 and codepoint <= 0xDFFF then
                     decode_error(s, i, "lone low surrogate")
                 end
-                -- Encode UTF-8.
-                if codepoint < 0x80 then
-                    out[#out + 1] = string.char(codepoint)
-                elseif codepoint < 0x800 then
-                    out[#out + 1] = string.char(
-                        0xC0 + math.floor(codepoint / 0x40),
-                        0x80 + codepoint % 0x40)
-                elseif codepoint < 0x10000 then
-                    out[#out + 1] = string.char(
-                        0xE0 + math.floor(codepoint / 0x1000),
-                        0x80 + math.floor(codepoint / 0x40) % 0x40,
-                        0x80 + codepoint % 0x40)
-                else
-                    out[#out + 1] = string.char(
-                        0xF0 + math.floor(codepoint / 0x40000),
-                        0x80 + math.floor(codepoint / 0x1000) % 0x40,
-                        0x80 + math.floor(codepoint / 0x40) % 0x40,
-                        0x80 + codepoint % 0x40)
-                end
+                out[#out + 1] = cp1252.utf8_encode(codepoint)
             else
                 decode_error(s, i, "bad escape: " .. e)
             end

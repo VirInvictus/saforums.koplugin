@@ -1,5 +1,15 @@
 # patchnotes
 
+## v0.6.1 (2027-01-01): Split the UI into focused modules
+
+- Opening a page directly ("Open first page", a page turn, a jump) starts at
+  the top of the page again. Since v0.5.6 it skipped to the first unread post,
+  which is meant only for continuing a thread.
+- Development: the 1,400-line UI file is now one small core plus a module each
+  for the forum index, thread lists, reading and post cards. Row text,
+  permalinks, settings access and the image cache moved into modules of their
+  own with direct tests. Nothing else behaves differently.
+
 ## v0.6.0 (2027-01-01): One view per thread, a font size setting and less dead code
 
 - Turning a page replaces the page you were on. Back returns to the thread

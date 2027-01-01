@@ -10,8 +10,13 @@
 
 local GETTEXT_SCOPED_FILES = {
     "main.lua",
-    "saforums/ui.lua",
+    "saforums/format.lua",
+    "saforums/forums_ui.lua",
+    "saforums/lists_ui.lua",
+    "saforums/postcard.lua",
+    "saforums/thread_ui.lua",
     "saforums/threadview.lua",
+    "saforums/ui.lua",
 }
 
 --- The names a `for` clause on this line binds, or nil.

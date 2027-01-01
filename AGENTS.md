@@ -48,8 +48,8 @@ because tap is the one gesture the scroll container does not claim.
    `self.cropping_widget = scrollable` on the outer widget so UIManager
    confines inner subwidget self-repaints to the scroll area.
 
-3. **Never use `_` as a loop variable in gettext-scoped files** (main.lua,
-   saforums/ui.lua). gettext's function is named `_`; the loop index shadows
+3. **Never use `_` as a loop variable in gettext-scoped files** (the
+   list is in source_hygiene_spec). gettext's function is named `_`; the loop index shadows
    it; the next `_("literal")` inside the loop calls a number. Source-hygiene
    spec enforces this. Pure layers (no gettext) keep the idiom.
 
@@ -72,9 +72,9 @@ because tap is the one gesture the scroll container does not claim.
    elements. If you need side-by-side layout in rendered HTML, use a table
    (mupdf renders tables solidly).
 
-9. **The gettext `_` shadow trap** (see item 3) also applies to threadview.lua,
-   which has gettext in scope. The source-hygiene spec enforces this; add
-   new gettext-scoped files to its file list.
+9. **The gettext `_` shadow trap** (see item 3) applies to every new file with
+   gettext in scope. The source-hygiene spec fails until the file is on its
+   list.
 
 10. **The uimanager stub race between spec files.** busted loads spec files
     alphabetically; the first `package.preload` registration wins. All spec
@@ -156,8 +156,8 @@ because tap is the one gesture the scroll container does not claim.
 
 - Lua 5.1 compatible (KOReader runs LuaJIT on device); tests run under
   system Lua 5.4. Stay in the 5.1 subset.
-- **Never use `_` as a loop variable in gettext-scoped files** (main.lua,
-  saforums/ui.lua, saforums/threadview.lua). See hard-won lesson 3.
+- **Never use `_` as a loop variable in gettext-scoped files**. See
+  hard-won lesson 3.
 - Target API floor: KOReader v2026.03 (Brandon's Kindle Oasis 3). Verify
   APIs exist in the dev checkout at `~/.local/share/koreader-dev/frontend/`
   before using them.
@@ -204,10 +204,23 @@ because tap is the one gesture the scroll container does not claim.
 - `main.lua`: plugin entry (WidgetContainer:extend class; registration in
   init, menu and settings in addToMainMenu, sorting_hint "tools", position via
   `inject_saforums_into_tools_menu`)
-- `saforums/ui.lua`: every flow behind the menu (login, forum index, thread
-  lists, opening threads, post actions, image viewing)
-- `saforums/threadview.lua`: the native full-screen post view (FrameContainer
-  cards, ScrollableContainer, ImageWidget avatars, TextWidget header stack)
+- `saforums/ui.lua`: `SaforumsUI`, the object behind the menu (settings and
+  session state, login, toasts, errors, menus); mixes in the flow modules
+- `saforums/forums_ui.lua`: forum index, favorites
+- `saforums/lists_ui.lua`: thread lists, bookmarks, filters, row actions
+- `saforums/thread_ui.lua`: opening threads and announcements, the avatar
+  pass, post actions, image viewing
+- `saforums/threadview.lua`: the native full-screen post view (layout, paging
+  bar, scrolling, hold and tap handling)
+- `saforums/postcard.lua`: one post as a card (header, quotes, spoilers,
+  images), the colors, the tap region
+
+A flow module returns a table of methods, called on the `SaforumsUI` instance;
+two modules defining the same name fail at load. Put text formatting and
+parsing in the modules below, where tests need no widget stubs.
+
+- `saforums/store.lua`: the settings file and the data directory
+- `saforums/format.lua`: thread rows, bookmark filters, permalinks, post text
 
 Site and parsing (pure, no widgets):
 
@@ -234,6 +247,7 @@ Caches:
   binary caches
 - `saforums/avatars.lua`: avatar cache (one fetch per poster, raw bytes)
 - `saforums/asyncimage.lua`: non-blocking background fetcher for avatars
+- `saforums/imagecache.lua`: viewed images, one file per URL
 - `saforums/retention.lua`: size cap on the viewed-image cache, least recently
   viewed out first
 

@@ -18,7 +18,6 @@ local logger = require("logger")
 local config = require("saforums.config")
 local cookiejar = require("saforums.cookiejar")
 local cp1252 = require("saforums.cp1252")
-local indexparser = require("saforums.indexparser")
 local json = require("saforums.json")
 
 local session = {}

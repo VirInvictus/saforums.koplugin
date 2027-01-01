@@ -28,7 +28,7 @@ and the loose ends below.
 ### L2. Bookmark and star actions from inside the thread view
 Goal: the Wave A post menu (hold a post) gains "Bookmark thread" /
 "Remove bookmark" and "Set star…", reusing `SaforumsUI:set_bookmark` and
-`show_star_menu` from Wave B. Files: `saforums/ui.lua` (`show_post_menu`).
+`show_star_menu` from Wave B. Files: `saforums/thread_ui.lua` (`show_post_menu`).
 The view already carries `thread_id`; nothing new is fetched. Done-when: the
 menu shows the right action for the thread's bookmark state and the mutation
 lands (star visible next list fetch). Tests: extend the post-menu smoke test.
@@ -46,7 +46,7 @@ within a screen of where you were. Spec: Rendering, last paragraph.
 The SWR swap in `render_thread_list` re-renders even when the refetched page
 parsed identically, costing a pointless e-ink flash. Goal: serialize the
 parsed page (a stable `tostring`-based hash of the threads table) and skip
-the swap when unchanged. Files: `saforums/ui.lua` only. Done-when: sitting on
+the swap when unchanged. Files: `saforums/lists_ui.lua` only. Done-when: sitting on
 a stale list that refetches identically produces no repaint; a changed list
 still swaps.
 
@@ -54,7 +54,7 @@ still swaps.
 A dedicated fresh-eyes pass over every user-facing string against the Voice
 section of spec.md (deadpan, jokes only in permanent surfaces, error strings
 blame the right party). `dragon-agents:slop-reader`-shaped review of the
-gettext strings in `main.lua`, `saforums/ui.lua`, `saforums/threadview.lua`.
+gettext strings (the files are listed in `spec/unit/source_hygiene_spec.lua`).
 Done-when: Brandon reads every string without wincing.
 
 ## Wave C: composition parity (the gate is open)
@@ -74,7 +74,7 @@ gets a dry-run review from `dragon-agents:code-reviewer` before commit.
 Goal: a draft per context, on disk before any network call, offered back.
 
 - Shape: `drafts/reply-<threadid>.bbcode` and `drafts/edit-<postid>.bbcode`
-  under the plugin data dir (`data_dir()` in ui.lua), plain text, one file
+  under the plugin data dir (`store.ensure_dir`), plain text, one file
   per target. Written on every composer edit (or on close); deleted only on
   confirmed submit. On opening a composer for a target whose draft exists,
   offer resume (ConfirmBox) before a blank form.
@@ -182,7 +182,7 @@ surface.
   submitter is for), but it IS a POST: exactly one per tap, same one-shot
   courtesy.
 - Render: the extracted HTML goes through the native view as a one-post
-  pseudo-thread (the announcement flow already does this in ui.lua), titled
+  pseudo-thread (the announcement flow already does this in thread_ui.lua), titled
   "Preview". Edited-by/quote/spoiler blocks render via the normal pipeline.
 - Files: compose.lua (`preview_reply(form, message)`), ui wiring, a Close
   that returns to the composer with the draft intact.

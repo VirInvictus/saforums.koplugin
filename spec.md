@@ -282,14 +282,15 @@ re-render.
   under a toast that is painted before the request starts and closed when it
   returns.
 - Scroll position is not persisted across page changes or app restarts yet
-  (known v1 limitation; the persistence helpers exist in `ui.lua` dormant).
+  (known v1 limitation; the persistence helpers exist in `thread_ui.lua` dormant).
   Browse fetches never mark anything read; `noseen=1` discipline is
   unchanged.
 - Page keys and swipe scroll the view; back closes it. Site links are inert
   in the lurker view; only the plugin's own actions act.
 - Bookmarked threads (the bookmark shelf lists rows with unread counts) open
   with `goto=newpost` WITHOUT `noseen` (the explicit continue-reading
-  action): the view lands on the first unseen post, seen posts render tinted,
+  action): the view lands on the first unseen post (any other open starts at the
+  top of its page), seen posts render tinted,
   and the server marks the page read as the side effect the user asked for.
   Holding a bookmark offers mark-unread (`action=resetseen`).
 - There is no EPUB or HTML output. Both earlier renderers were removed in
