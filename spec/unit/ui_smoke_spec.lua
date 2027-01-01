@@ -1202,6 +1202,94 @@ describe("browsing state", function()
         assert.is_true(cleared)
     end)
 
+    it("one poster's posts: filtered page turns, a safe menu, and the way back", function()
+        local file = io.open("spec/fixtures/postspage.html", "r")
+        local html = file:read("*a")
+        file:close()
+        package.loaded["luasettings"].__store["saforums_fetch_avatars"] = false
+        local buttondialog = require("ui/widget/buttondialog")
+        local rows
+        buttondialog.new = function(_, options)
+            rows = options.buttons or rows -- toasts share the stub
+            return options
+        end
+        local clipboard
+        package.loaded["device"].input.setClipboardText = function(text) clipboard = text end
+        local function labels()
+            local out = {}
+            for _, row in ipairs(rows) do
+                for _, button in ipairs(row) do out[#out + 1] = button.text end
+            end
+            return table.concat(out, "|")
+        end
+
+        local instance = ui.new()
+        local view
+        package.loaded["ui/uimanager"].show = function(_, w) if w.posts then view = w end end
+        local urls = {}
+        instance.session.get = function(_, url)
+            urls[#urls + 1] = url
+            return { kind = "ok", code = 200, body = html }
+        end
+        instance:open_thread({ id = "4231003", title = "T" }, { page = 2 })
+        assert.is_nil(urls[1]:find("userid", 1, true))
+        local whole, held = view, view.posts[2]
+        local page = whole.page
+
+        whole.on_post_hold(held)
+        assert.equals("Show only posts by " .. held.author_name, rows[2][1].text)
+        assert.matches("Mark read to here", labels())
+        rows[2][1].callback()
+        assert.is_true(whole.discarded)
+        assert.matches("pagenumber=1&noseen=1&userid=" .. held.author_id .. "$", urls[2])
+        assert.equals(1, view.title:find(held.author_name .. " only: ", 1, true))
+
+        -- every kind of page change keeps the filter and leaves read state be
+        view.on_page_action("jump", 3)
+        view.total_pages = 9
+        view.on_page_action("nextpage")
+        for i = 2, #urls do
+            assert.matches("&perpage=40&", urls[i])
+            assert.matches("&noseen=1&userid=" .. held.author_id .. "$", urls[i])
+            assert.is_nil(urls[i]:find("goto=", 1, true))
+        end
+        assert.is_true(#urls >= 3)
+
+        -- filtered numbers are not the thread's: no marking, no page links
+        view.on_post_hold(view.posts[1])
+        assert.is_nil(labels():find("Mark read to here", 1, true))
+        rows[1][1].callback()
+        assert.matches("goto=post&postid=" .. view.posts[1].id, clipboard)
+
+        assert.equals("Show all posts", rows[2][1].text)
+        rows[2][1].callback()
+        assert.matches("pagenumber=" .. page .. "&noseen=1$", urls[#urls])
+        assert.equals(held.index, view.jump_index)
+        assert.is_nil(view.filter)
+        package.loaded["luasettings"].__store["saforums_fetch_avatars"] = nil
+    end)
+
+    it("a filter never continues a thread, which would mark it read", function()
+        local instance = ui.new()
+        local asked
+        instance.session.get = function(_, url)
+            asked = url
+            return { kind = "error", message = "stop here" }
+        end
+        instance:open_thread({ id = "42" }, { mode = "continue", filter = { user_id = "7", name = "x" } })
+        assert.matches("&noseen=1&userid=7$", asked)
+        assert.is_nil(asked:find("goto=", 1, true))
+    end)
+
+    it("a post without a known poster offers no filter", function()
+        local buttondialog = require("ui/widget/buttondialog")
+        local rows
+        buttondialog.new = function(_, options) rows = options.buttons return options end
+        ui.new():show_post_menu({ thread = { id = "42" }, thread_id = "42", page = 1 },
+            { id = "77", index = 5, body_html = "words" })
+        assert.equals(1, #rows)
+    end)
+
     it("a page turn replaces the view; a failed one leaves it alone", function()
         package.loaded["luasettings"].__store["saforums_fetch_avatars"] = false
         local instance, log = recorded(page("postspage.html"))

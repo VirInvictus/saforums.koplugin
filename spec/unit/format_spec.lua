@@ -14,6 +14,12 @@ describe("format", function()
             format.post_permalink("42", 3, "77"))
     end)
 
+    it("post links find their own page and mark nothing read", function()
+        assert.equals(
+            "https://forums.somethingawful.com/showthread.php?goto=post&postid=77&noseen=1",
+            format.post_link("77"))
+    end)
+
     it("copy post text strips the presentation markers", function()
         local text = format.post_plain_text({
             body_html = "<blockquote><h4>x posted:</h4>quoted <b>words</b></blockquote>tail",

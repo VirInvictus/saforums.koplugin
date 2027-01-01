@@ -22,10 +22,10 @@ Repo root is the plugin root: `main.lua` and `_meta.lua` install as
 ## Current state (updated 2027-01-01)
 
 Waves A and B of `PARITY.md` have shipped and passed Brandon's Kindle review
-at v0.5.3. An issue sweep is clearing the tracker in batches from v0.5.5 on;
-`patchnotes.md` is the record of each. After it: the public e-reader-thread
-post, then Wave C (composition, draft-file workflow first) and Wave D (gated
-surfaces).
+at v0.5.3. An issue sweep cleared most of the tracker in v0.5.5 to v0.7.0
+(`patchnotes.md` is the record of each); #24 and #26 are parked, open. Next:
+the public e-reader-thread post, then Wave C (composition, draft-file workflow
+first) and Wave D (gated surfaces).
 
 Interaction plumbing worth knowing: the ScrollableContainer ignores hold
 events (they belong to the post menu); ThreadView handles Hold itself by
@@ -131,7 +131,9 @@ because tap is the one gesture the scroll container does not claim.
     horizontal scrolling. Subtract `getScrollbarWidth()` when laying out.
 
 17. **`#pti<N>` counts posts on the page; `data-idx` counts the thread.**
-    Comparing them works on page 1 and breaks everywhere else.
+    Comparing them works on page 1 and breaks everywhere else. With `userid=`
+    in the URL `data-idx` counts that poster's posts only, so never send it to
+    `setseen`.
 
 18. **The release zip is `git archive`.** Anything a reader's device does not
     need takes an `export-ignore` line in `.gitattributes`.

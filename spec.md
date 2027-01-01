@@ -135,7 +135,7 @@ All relative to `https://forums.somethingawful.com/`.
 | Thread list | `GET forumdisplay.php?forumid=N&perpage=40&pagenumber=K` with optional `posticon=<tagid>` when a tag filter is active |
 | Bookmarks list | `GET bookmarkthreads.php?action=view&perpage=40&pagenumber=K` |
 | Bookmark add/remove | `POST bookmarkthreads.php` (`json=1`, `action=add`/`remove`, `threadid`; `action=add` also takes `category_id=0..5` to set the bookmark star, `-1` to clear it) |
-| Thread pages | `GET showthread.php?threadid=N&perpage=40` with optional `goto=newpost` (continue at first unread), `goto=lastpost` (mark a never-opened thread read), `noseen=1`, `pagenumber=K` |
+| Thread pages | `GET showthread.php?threadid=N&perpage=40` with optional `goto=newpost` (continue at first unread), `goto=lastpost` (mark a never-opened thread read), `noseen=1`, `pagenumber=K`, `userid=M` (one poster's posts) |
 | Announcements | `GET announcement.php?forumid=N` (announcement bodies; reads only) |
 | Mark seen to index | `POST showthread.php` (`action=setseen`, `threadid`, `index`) |
 | Mark unread | `POST showthread.php` (`threadid`, `action=resetseen`, `json=1`) |
@@ -265,6 +265,14 @@ re-render.
   re-tints the card list locally. The menu also offers the post's BBcode,
   fetched read-only from the site's own quote form. The page selector's
   label doubles as a jump-to-page input.
+- One poster's posts: the post menu offers "Show only posts by X" when the page
+  gives the poster's id. It fetches page 1 with `userid=M&noseen=1`, and every
+  page change keeps both; `goto` is never combined with the filter. The title
+  starts with the poster's name, since long titles are cut off at the end.
+  Posts on a filtered page are numbered within the filter, so mark-read-to-here
+  is not offered there, and a copied link uses
+  `showthread.php?goto=post&postid=N&noseen=1`, which finds the page itself.
+  "Show all posts" returns to the page and post the filter was entered from.
 - Avatars render from the on-device cache (one file per poster, reused forever); cache
   misses fetch in the background through non-blocking sockets resumed between
   event-loop ticks (saforums/asyncimage.lua, never a blocking receive on the

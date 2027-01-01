@@ -27,8 +27,8 @@ is the current version, `patchnotes.md` says what each one changed, and
 - The posts view: bordered cards with avatars, seen tinting (bright means
   new), quotes that collapse past three lines, tap-to-reveal spoilers,
   tap-to-view images, jump-to-page, and the end-of-thread frog.
-- Hold a post: copy its link, its text or its BBcode, or mark the thread read
-  up to there.
+- Hold a post: copy its link, its text or its BBcode, mark the thread read up
+  to there, or show only that poster's posts.
 - Settings in the plugin's menu: post font size, and whether avatars are
   downloaded (they load in the background; off shows only the ones already on
   the device).

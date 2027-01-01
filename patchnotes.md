@@ -1,5 +1,17 @@
 # patchnotes
 
+## v0.7.0 (2027-01-01): Show only one poster's posts
+
+- Hold a post and choose "Show only posts by" its poster to read a thread
+  without everyone else, which suits Let's Plays and long effortpost threads.
+  Page turns and jumps keep the filter, and the title starts with the poster's
+  name.
+- Hold any post there and choose "Show all posts" to go back to the post you
+  started from.
+- Reading this way never marks anything read. "Mark read to here" is not
+  offered while the filter is on, because the site numbers filtered posts
+  separately and the mark would land in the wrong place.
+
 ## v0.6.1 (2027-01-01): Split the UI into focused modules
 
 - Opening a page directly ("Open first page", a page turn, a jump) starts at

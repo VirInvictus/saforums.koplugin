@@ -22,6 +22,12 @@ function format.post_permalink(thread_id, page, post_id)
     return url .. "#post" .. post_id
 end
 
+--- A link that finds the post's page itself, for when the page number on
+--- screen is not the thread's (one poster's posts).
+function format.post_link(post_id)
+    return config.base_url .. "/showthread.php?goto=post&postid=" .. post_id .. "&noseen=1"
+end
+
 --- The post's body as plain text, one block per line: paragraphs and
 --- spoilers as their text, quotes led by their header, images and embeds
 --- by their placeholder label. PTF/bold markers are presentation, not

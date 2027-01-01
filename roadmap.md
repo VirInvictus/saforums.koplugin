@@ -366,6 +366,9 @@ Goal: know what the account can do; fail loud.
       path).
 - [x] v0.5.4 release (the device pass's one finding: attachment image
       srcs resolve against the site root).
+- [x] v0.5.5 to v0.7.0 releases (the issue sweep; `patchnotes.md` has each).
+- [ ] v0.7.0's poster filter against the live site: that a filtered thread's
+      page count and page turns behave (tests use synthetic pages only).
 - [ ] Brandon's Kindle pass on the release zip (his initiative, his policy).
 - [ ] The e-reader-thread post (drafted; posted when he is satisfied).
 - [ ] On-device App Store cold-install check; Storefront at its next catalog

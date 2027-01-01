@@ -43,6 +43,7 @@ WidgetKit (does not exist in Awful either).
 9. Jump-to-page input on the selector bar (Selectotron parity).
 10. Linkified-image and video/tweet/bsky placeholders in meta gray.
 11. End marker polish: centered, spaced, "End of the thread" + frog.
+12. One poster's posts, from the post menu (userid param; shipped in v0.7.0).
 
 ## Wave B: lists and bookmarks parity, shipped in v0.5.0
 

@@ -71,19 +71,26 @@ end
 --- Open one page of a thread. opts: page, mode ("browse", or "continue" at
 --- the first unread post), and replaces, the view a page turn came from: it
 --- is closed once the new page is ready, so a failed turn leaves it alone.
+--- filter shows one poster's posts only: { user_id, name, page, index }, the
+--- last two being where in the whole thread to return to. jump_index opens a
+--- page at that post.
 function ThreadUI:open_thread(thread, opts)
     opts = opts or {}
     -- A thread on top invalidates any pending stale-while-revalidate swap:
     -- the list beneath the thread must not be swapped out mid-read.
     self._list_token = nil
     local page = opts.page or 1
-    local mode = opts.mode or "browse"
+    local filter = opts.filter
+    local mode = not filter and opts.mode or "browse"
     local url = config.base_url .. "/showthread.php?threadid=" .. thread.id
         .. "&perpage=" .. config.perpage
     if mode == "continue" then
         url = url .. "&goto=newpost"
     else
         url = url .. "&pagenumber=" .. page .. "&noseen=1"
+    end
+    if filter then
+        url = url .. "&userid=" .. filter.user_id
     end
     self:fetch(_("Fetching thread…"), function()
         return self.session:get(url)
@@ -115,7 +122,7 @@ function ThreadUI:open_thread(thread, opts)
             end
         end
         local landing_post = parsed.posts[landing]
-        local jump_index = landing_post and landing_post.index
+        local jump_index = landing_post and landing_post.index or opts.jump_index
 
         local thread_id = parsed.thread_id or thread.id
         local pagination = parsed.pagination or {}
@@ -133,10 +140,23 @@ function ThreadUI:open_thread(thread, opts)
         logger.info(string.format("saforums: rendering page %s/%s with %d posts",
             tostring(this_page), tostring(total_pages), #parsed.posts))
 
-        local ThreadView = require("saforums.threadview")
+        local title = parsed.title or thread.title
+        if filter then
+            -- Name first: the title bar cuts long titles off at the end.
+            title = filter.name .. _(" only: ") .. (title or "")
+        end
+
         local view
+        local function turn_to(target)
+            self:open_thread(thread,
+                { page = target, mode = "browse", filter = filter, replaces = view })
+        end
+
+        local ThreadView = require("saforums.threadview")
         view = ThreadView:new{
-            title = parsed.title or thread.title,
+            title = title,
+            thread = thread,
+            filter = filter,
             posts = parsed.posts,
             avatars = {},
             thread_id = thread_id,
@@ -149,13 +169,13 @@ function ThreadUI:open_thread(thread, opts)
             on_close = function() end,
             on_page_action = function(action, target)
                 if action == "jump" then
-                    self:open_thread(thread, { page = target, mode = "browse", replaces = view })
+                    turn_to(target)
                     return
                 end
                 local delta = action == "nextpage" and 1 or -1
                 local next_target = this_page + delta
                 if next_target >= 1 and next_target <= total_pages then
-                    self:open_thread(thread, { page = next_target, mode = "browse", replaces = view })
+                    turn_to(next_target)
                 end
             end,
             on_post_hold = function(post)
@@ -254,7 +274,8 @@ function ThreadUI:show_post_menu(view, post)
             callback = function()
                 UIManager:close(dialog)
                 self:copy_text(
-                    format.post_permalink(view.thread_id, view.page, post.id),
+                    view.filter and format.post_link(post.id)
+                        or format.post_permalink(view.thread_id, view.page, post.id),
                     _("Link copied."))
             end,
         }
@@ -273,7 +294,9 @@ function ThreadUI:show_post_menu(view, post)
             self:copy_text(format.post_plain_text(post), _("Post text copied."))
         end,
     }
-    if view.thread_id and post.index then
+    -- A filtered page numbers its posts on its own, so its numbers would mark
+    -- the wrong place in the thread.
+    if view.thread_id and post.index and not view.filter then
         buttons[#buttons + 1] = {
             text = _("Mark read to here"),
             callback = function()
@@ -289,10 +312,53 @@ function ThreadUI:show_post_menu(view, post)
         end,
     }
 
+    local rows = { buttons }
+    local filter_button = self:poster_filter_button(view, post, function()
+        UIManager:close(dialog)
+    end)
+    if filter_button then
+        rows[2] = { filter_button }
+    end
     dialog = ButtonDialog:new{
-        buttons = { buttons },
+        buttons = rows,
     }
     UIManager:show(dialog)
+end
+
+--- The post menu's way into the one-poster view, or back out of it to the
+--- post it was entered from. nil when the page does not say who posted.
+function ThreadUI:poster_filter_button(view, post, close_menu)
+    if not view.thread then return nil end
+    local filter = view.filter
+    if filter then
+        return {
+            text = _("Show all posts"),
+            callback = function()
+                close_menu()
+                self:when_online(function()
+                    self:open_thread(view.thread,
+                        { page = filter.page, jump_index = filter.index, replaces = view })
+                end)
+            end,
+        }
+    end
+    if not post.author_id then return nil end
+    local name = post.author_name or "?"
+    return {
+        text = _("Show only posts by ") .. name,
+        callback = function()
+            close_menu()
+            self:when_online(function()
+                self:open_thread(view.thread, {
+                    filter = {
+                        user_id = post.author_id, name = name,
+                        page = view.page, index = post.index,
+                    },
+                    replaces = view,
+                })
+            end)
+        end,
+    }
 end
 
 --- The post's BBcode from the site's own quote form (the reference
